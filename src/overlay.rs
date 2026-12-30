@@ -159,6 +159,25 @@ struct Window<'a> {
 
 impl Window<'_> {
     fn present(&mut self, scene: &Scene, areas: &[Rect]) -> Result<(), OverlayError> {
+        self.paint(self.id, scene, areas)
+    }
+
+    fn open(&mut self, scene: &Scene, areas: &[Rect]) -> Result<(), OverlayError> {
+        let (width, height) = (scene.pixels().width as u16, scene.pixels().height as u16);
+        let ready = self.conn.generate_id()?;
+        self.conn.create_pixmap(self.depth, ready, self.id, width, height)?;
+        self.paint(ready, scene, areas)?;
+        let look = ChangeWindowAttributesAux::new().background_pixmap(ready);
+        self.conn.change_window_attributes(self.id, &look)?;
+        self.conn.map_window(self.id)?;
+        let look = ChangeWindowAttributesAux::new().background_pixmap(NONE);
+        self.conn.change_window_attributes(self.id, &look)?;
+        self.conn.free_pixmap(ready)?;
+        self.conn.sync()?;
+        Ok(())
+    }
+
+    fn paint(&mut self, into: u32, scene: &Scene, areas: &[Rect]) -> Result<(), OverlayError> {
         let frame = scene.pixels();
         let stride = frame.width as usize * 4;
         for r in areas {
@@ -167,7 +186,7 @@ impl Window<'_> {
                 self.shm.bytes()[span.clone()].copy_from_slice(&frame.bgrx[span]);
             }
             self.conn.shm_put_image(
-                self.id,
+                into,
                 self.gc,
                 frame.width as u16,
                 frame.height as u16,
@@ -359,9 +378,8 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
         lines: Vec::new(),
         input: Input::default(),
     };
-    conn.map_window(id)?;
     let areas = session.scene.take_damage();
-    window.present(&session.scene, &areas)?;
+    window.open(&session.scene, &areas)?;
     if std::env::var_os("GLINT_TIMING").is_some() {
         eprintln!("visible after {} ms", begun.elapsed().as_millis());
     }

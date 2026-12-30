@@ -51,6 +51,14 @@ languages = eng deu
 
 Every setting is also a flag, for example `glint --position bottom`, and flags win over the file. A color can also be the name of an Xresources entry, such as `accent = st.color3`, so it follows your theme. See `man glint`.
 
+## Compositors
+
+If your compositor fades windows, the screen can dim for a moment when Glint opens and closes. Turn the fade off for Glint, for example in `picom.conf`:
+
+```
+fade-exclude = [ "class_g = 'glint'" ];
+```
+
 ## Languages
 
 Put your main language first. The others are tried where the main one is unsure, so each one adds a little time. Every language needs its Tesseract data, for example the package `tesseract-data-ara` on Arch.

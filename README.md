@@ -31,6 +31,8 @@ super + shift + f
 
 ## Use
 
+![Typing a word, moving to a match with Tab, jumping to it with Enter and clicking it](docs/images/demo.gif)
+
 1. Type to search. Part of a word is enough, and case is ignored.
 2. Ctrl+W deletes a word, Ctrl+U clears back to the start, Ctrl+A and Ctrl+E jump to the ends, and Ctrl+Y pastes the selected text.
 3. Tab and Shift+Tab move between the matches, and so do the up and down arrows. Enter moves the mouse pointer to the chosen one, ready to click.

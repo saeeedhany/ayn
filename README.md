@@ -1,92 +1,79 @@
 # Glint
 
-Find any word on your screen. Press a hotkey, type, and every visible match is marked, in any program, including text inside images.
+Find any word on your screen. Press a key, type, and every place it appears lights up, in any program and even inside pictures.
 
-![Searching for screen marks the word in a browser, a terminal and an editor](docs/images/glint.png)
+![Typing license marks the word in a browser, a terminal and an editor. Tab moves to the link in the browser, Enter brings the pointer there, and a click opens it.](docs/demo.webp)
 
-It runs on X11 and reads any language Tesseract supports. Nothing runs in the background.
+It reads the screen the way you see it, so nothing needs to support it. It opens at once, starts finding words in about half a second, and closes without leaving anything running.
 
 ## Install
 
-You need Rust, curl, fontconfig, libxcb, libxkbcommon with X11 support, and Tesseract with its development files.
+Glint needs Linux with X11. To build it you need Rust, curl, fontconfig, libxcb, libxkbcommon with X11 support, and Tesseract with its development files.
 
-```
-git clone https://github.com/saeeedhany/glint
-cd glint
-./install.sh
-```
+    git clone https://github.com/saeeedhany/glint
+    cd glint
+    ./install.sh
 
-This installs to `~/.local`. Set `PREFIX` to install elsewhere, and run `./install.sh uninstall` to remove it. On Arch you can build a package instead:
+This installs to `~/.local` and fetches the English language data. Set `PREFIX` to install elsewhere. `./install.sh uninstall` removes it.
 
-```
-cd packaging/arch && makepkg -si
-```
+On Arch you can build a package instead:
 
-Then bind a key. For sxhkd:
+    cd packaging/arch
+    makepkg -si
 
-```
-super + shift + f
-    glint
-```
+Then bind `glint` to a key. For sxhkd:
+
+    super + shift + f
+        glint
 
 ## Use
 
-![Typing a word, moving to a match with Tab, jumping to it with Enter and clicking it](docs/images/demo.gif)
+    type            search, part of a word is enough
+    Tab             next match, Shift+Tab goes back
+    Enter           move the pointer to the match, ready to click
+    Esc             close
 
-1. Type to search. Part of a word is enough, and case is ignored.
-2. Ctrl+W deletes a word, Ctrl+U clears back to the start, Ctrl+A and Ctrl+E jump to the ends, and Ctrl+Y pastes the selected text.
-3. Tab and Shift+Tab move between the matches, and so do the up and down arrows. Enter moves the mouse pointer to the chosen one, ready to click.
-4. Esc or a mouse click closes. So does Enter when nothing is chosen.
+The arrow keys move between matches too, and a click closes. Ctrl+W, Ctrl+U, Ctrl+A and Ctrl+E edit the text as in a terminal, and Ctrl+Y pastes the selected text.
 
-A filled mark is an exact match. An outline is a near match, one letter away from what you typed. The number on the right is the count. Once you choose a match, only that one is filled, and the count shows which one it is, like 2/8.
+A filled mark is an exact match. An outline is a near match, one letter away from what you typed. Once you choose a match, only that one stays filled, and the count shows where you are, like 2/8.
 
 ## Settings
 
-Settings live in `~/.config/glint/config`, one `name = value` per line. Every line is optional. [config.example](config.example) lists them all with their defaults.
+Settings go in `~/.config/glint/config`. Every line is optional.
 
-```
-font = Hack:size=10
-position = top-right
-gap = 12
-accent = #c8ad6e
-languages = eng deu
-```
+    font = Hack:size=10
+    position = top-right
+    gap = 12
+    accent = #c8ad6e
+    languages = eng deu
 
-Every setting is also a flag, for example `glint --position bottom`, and flags win over the file. A color can also be the name of an Xresources entry, such as `accent = st.color3`, so it follows your theme. See `man glint`.
+[config.example](config.example) lists them all with their defaults. Each one is also a flag, such as `glint --position bottom`. A color can name an Xresources entry, such as `accent = st.color3`, so it follows your theme. `man glint` explains the rest.
 
-## Compositors
+**Languages.** Glint reads any language Tesseract has data for, such as the package `tesseract-data-ara` on Arch. Put your main language first. The others are tried where the first is unsure, so each one adds a little time.
 
-If your compositor fades windows, the screen can dim for a moment when Glint opens and closes. Turn the fade off for Glint, for example in `picom.conf`:
+**Fading.** If your compositor fades windows, the screen can dim when Glint opens. In `picom.conf`, turn that off for Glint:
 
-```
-fade-exclude = [ "class_g = 'glint'" ];
-```
-
-## Languages
-
-Put your main language first. The others are tried where the main one is unsure, so each one adds a little time. Every language needs its Tesseract data, for example the package `tesseract-data-ara` on Arch.
+    fade-exclude = [ "class_g = 'glint'" ];
 
 ## Privacy
 
-Glint reads the screen only while it is open. It has no network code, writes nothing to disk, and turns off core dumps. It wipes its own copies of the screen and text when it closes. Tesseract also keeps private buffers that Glint cannot wipe, and the system reclaims those when the process ends, at most about two seconds after closing.
+Glint sees the screen only while it is open. It has no network code, writes nothing to disk and turns off core dumps.
 
-The install script downloads one English language file and checks it against a fixed checksum.
+It wipes its own copies of the screen and the text when it closes. Tesseract keeps some buffers that Glint cannot wipe. The system takes those back when the process ends, at most about two seconds later.
 
 ## Limits
 
-1. Only what is visible can be found.
-2. Very small, stylized or barely visible text can be misread, light text in a tight badge is often missed, and a few isolated Arabic phrases are not recognized.
-3. The screen is frozen while Glint is open. It closes when a screen locker starts, or after two minutes without typing.
+1. It finds only what is visible, and the picture is frozen while Glint is open.
+2. Very small or barely visible text can be misread. Light text in a tight badge is often missed, and so are a few short Arabic phrases.
+3. It closes when a screen locker starts, or after two minutes without typing.
 4. Wayland is not supported.
 
 ## Development
 
-```
-cargo test
-cargo run --release --bin glint-bench
-```
+    cargo test
+    cargo run --release --bin glint-bench
 
-The overlay tests need Xvfb, xdotool, xrandr and setxkbmap. They run on private virtual displays. The benchmark needs English and Arabic data.
+The tests need Xvfb, xdotool, xrandr and setxkbmap, and run on private virtual displays. The benchmark needs English and Arabic data.
 
 ## License
 

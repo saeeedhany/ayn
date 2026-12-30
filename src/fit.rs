@@ -83,6 +83,9 @@ pub fn fit(frame: &Frame, line: &mut Line) {
     let Some(h) = heights.get(heights.len() / 2).copied() else {
         return;
     };
+    let usual = line.glyphs.iter().filter(|g| 2 * g.rect.h <= 3 * h);
+    let rows = usual.fold(Rect::default(), |r, g| r.union(&g.rect));
+    line.rect = Rect::new(line.rect.x, rows.y, line.rect.w, rows.h);
     let area = Rect::new(line.rect.x - h, line.rect.y, line.rect.w + 2 * h, line.rect.h);
     let Some(band) = band(frame, area) else {
         return;
@@ -125,7 +128,11 @@ pub fn fit(frame: &Frame, line: &mut Line) {
         if right <= left || to <= from {
             continue;
         }
-        let at = |x: i32| left + ((x - from) * (right - left) + (to - from) / 2) / (to - from);
+        let slight = (left - from).abs().max((right - to).abs()) < h;
+        let at = |x: i32| match slight {
+            true => left + ((x - from) * (right - left) + (to - from) / 2) / (to - from),
+            false => x.clamp(left, right),
+        };
         for g in word {
             let (x, end) = (at(g.rect.x), at(g.rect.right()));
             g.rect.x = x;
@@ -185,6 +192,30 @@ mod tests {
         fit(&shown(&[(20, 60), (66, 100)]), &mut l);
         assert_eq!(edges(&l), [(20, 60), (66, 100)]);
         assert_eq!((l.rect.y, l.rect.h), (10, 12));
+    }
+
+    #[test]
+    fn a_letter_box_over_two_lines_does_not_pull_in_the_line_above() {
+        let mut frame = shown(&[(20, 50), (70, 90), (110, 130)]);
+        frame.fill(&Rect::new(20, 0, 120, 6), [20; 3]);
+        let mut l = line(&[(20, 50), (64, 90), (110, 130)]);
+        for g in &mut l.glyphs[..2] {
+            g.rect = Rect::new(g.rect.x, 9, g.rect.w, 14);
+        }
+        l.glyphs[2].rect = Rect::new(110, 0, 20, 30);
+        l.rect = Rect::new(20, 0, 120, 30);
+        fit(&frame, &mut l);
+        assert_eq!(edges(&l), [(20, 50), (70, 90), (110, 130)]);
+        assert_eq!((l.rect.y, l.rect.h), (10, 12));
+    }
+
+    #[test]
+    fn a_far_too_wide_last_letter_does_not_squeeze_the_others() {
+        let mut l = line(&[(20, 40), (40, 60), (60, 150), (112, 150)]);
+        l.glyphs[1].space_before = false;
+        l.glyphs[2].space_before = false;
+        fit(&shown(&[(20, 38), (41, 58), (61, 66), (112, 150)]), &mut l);
+        assert_eq!(edges(&l)[..3], [(20, 40), (40, 60), (60, 66)]);
     }
 
     #[test]

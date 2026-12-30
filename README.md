@@ -33,9 +33,10 @@ super + shift + f
 
 1. Type to search. Part of a word is enough, and case is ignored.
 2. Ctrl+W deletes a word, Ctrl+U clears back to the start, Ctrl+A and Ctrl+E jump to the ends, and Ctrl+Y pastes the selected text.
-3. Esc, Enter or a mouse click closes.
+3. Tab and Shift+Tab move between the matches, and so do the up and down arrows. Enter moves the mouse pointer to the chosen one, ready to click.
+4. Esc or a mouse click closes. So does Enter when nothing is chosen.
 
-A filled mark is an exact match. An outline is a near match, one letter away from what you typed. The number on the right is the count.
+A filled mark is an exact match. An outline is a near match, one letter away from what you typed. The number on the right is the count. Once you choose a match, only that one is filled, and the count shows which one it is, like 2/8.
 
 ## Settings
 

@@ -189,6 +189,52 @@ fn editing_keys_work() {
     assert!(ends(child).success());
 }
 
+fn pointer(desk: &Desk) -> (i32, i32) {
+    let at = desk.conn.query_pointer(desk.root.root).unwrap().reply().unwrap();
+    (at.root_x.into(), at.root_y.into())
+}
+
+fn is_over(at: (i32, i32), word: (i32, i32)) -> bool {
+    (word.0..word.0 + 70).contains(&at.0) && (word.1..word.1 + 28).contains(&at.1)
+}
+
+#[test]
+fn tab_and_enter_move_the_pointer_to_a_match() {
+    for (keys, word) in [
+        (&["Tab"][..], HARBOR),
+        (&["Tab", "Tab"], WINDOW),
+        (&["shift+Tab"], WINDOW),
+        (&["Tab", "Tab", "Tab"], HARBOR),
+        (&["Down", "Down", "Up"], HARBOR),
+        (&["ctrl+j", "ctrl+n", "ctrl+k"], HARBOR),
+    ] {
+        let desk = Desk::new(&words(), "us");
+        desk.keys(&["mousemove", "20", "900"]);
+        let child = desk.launch();
+        desk.keys(&["type", "o"]);
+        wait_for(|| (desk.is_lit(HARBOR) && desk.is_lit(WINDOW)).then_some(()));
+        desk.keys(&[&["key"], keys].concat());
+        desk.keys(&["key", "Return"]);
+        assert!(ends(child).success());
+        assert!(is_over(pointer(&desk), word), "{keys:?} {:?}", pointer(&desk));
+        assert!(desk.keyboard_is_free());
+    }
+}
+
+#[test]
+fn the_pointer_stays_without_a_choice_or_after_escape() {
+    for keys in [&["Return"][..], &["Tab", "Escape"]] {
+        let desk = Desk::new(&words(), "us");
+        desk.keys(&["mousemove", "20", "900"]);
+        let child = desk.launch();
+        desk.keys(&["type", "harbor"]);
+        wait_for(|| desk.is_lit(HARBOR).then_some(()));
+        desk.keys(&[&["key"], keys].concat());
+        assert!(ends(child).success());
+        assert_eq!(pointer(&desk), (20, 900));
+    }
+}
+
 #[test]
 fn click_closes() {
     let desk = Desk::new(&words(), "us");

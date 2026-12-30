@@ -54,7 +54,7 @@ Plain and calm.
 3. Exact matches get a flat fill in the accent color. Near matches get a thin outline.
 4. The count sits on the right. A problem, such as a missing language, is written there instead.
 5. The bar opens on the monitor in use, and moves to the other edge only when it would hide a match.
-6. The usual line editing keys work. Esc, Enter or a click closes.
+6. The usual line editing keys work. Tab and Shift+Tab choose a match, and Enter moves the pointer to it. Esc or a click closes.
 
 ## Settings
 

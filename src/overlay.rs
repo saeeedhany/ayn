@@ -76,6 +76,8 @@ struct Keyboard {
 
 enum Key {
     Close,
+    Go,
+    Choose { back: bool },
     Edit(Edit),
     Paste { clipboard: bool },
     Other,
@@ -107,7 +109,13 @@ impl Keyboard {
         let shift = event.state.contains(KeyButMask::SHIFT);
         let key = self.state.key_get_one_sym(code);
         match key {
-            Keysym::Escape | Keysym::Return | Keysym::KP_Enter => return Key::Close,
+            Keysym::Escape => return Key::Close,
+            Keysym::Return | Keysym::KP_Enter => return Key::Go,
+            Keysym::Tab | Keysym::KP_Tab => return Key::Choose { back: shift },
+            Keysym::ISO_Left_Tab | Keysym::Up | Keysym::KP_Up => {
+                return Key::Choose { back: true };
+            }
+            Keysym::Down | Keysym::KP_Down => return Key::Choose { back: false },
             Keysym::BackSpace => return Key::Edit(Edit::Backspace),
             Keysym::Delete | Keysym::KP_Delete => return Key::Edit(Edit::Delete),
             Keysym::Left | Keysym::KP_Left if ctrl => return Key::Edit(Edit::WordLeft),
@@ -133,7 +141,10 @@ impl Keyboard {
                 Some('u') if ctrl => Key::Edit(Edit::DeleteToStart),
                 Some('w') if ctrl => Key::Edit(Edit::DeleteWord),
                 Some('y') if ctrl => Key::Paste { clipboard: shift },
-                Some('c' | 'g' | 'm' | '[') if ctrl => Key::Close,
+                Some('j' | 'n') if ctrl => Key::Choose { back: false },
+                Some('k' | 'p') if ctrl => Key::Choose { back: true },
+                Some('m') if ctrl => Key::Go,
+                Some('c' | 'g' | '[') if ctrl => Key::Close,
                 Some('b') => Key::Edit(Edit::WordLeft),
                 Some('f') => Key::Edit(Edit::WordRight),
                 _ => Key::Other,
@@ -389,6 +400,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     let mut open = true;
     let mut touched = Instant::now();
     let mut waiting = None;
+    let mut target = None;
     while open {
         while let Some(event) = waiting.take().map_or_else(|| conn.poll_for_event(), |e| Ok(Some(e)))? {
             match event {
@@ -396,6 +408,11 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
                     touched = Instant::now();
                     match keyboard.press(&e) {
                         Key::Close => open = false,
+                        Key::Go => {
+                            target = session.scene.chosen();
+                            open = false;
+                        }
+                        Key::Choose { back } => session.scene.choose(&session.input, back),
                         Key::Edit(edit) => session.edit(edit),
                         Key::Paste { clipboard } => {
                             let from = if clipboard { clip } else { AtomEnum::PRIMARY.into() };
@@ -440,6 +457,10 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     stop.store(true, Ordering::Relaxed);
     conn.ungrab_keyboard(CURRENT_TIME)?;
     conn.destroy_window(id)?;
+    if let Some(r) = target {
+        let (x, y) = ((r.x + r.w / 2) as i16, (r.y + r.h / 2) as i16);
+        conn.warp_pointer(NONE, root, 0, 0, 0, 0, x, y)?;
+    }
     conn.shm_detach(window.shm.seg)?;
     conn.sync()?;
     drop(session);

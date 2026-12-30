@@ -20,6 +20,7 @@ pub struct Scene {
     away: Rect,
     bar: Rect,
     matches: Vec<Match>,
+    chosen: Option<Match>,
     notices: Vec<String>,
     finished: bool,
     damage: Vec<Rect>,
@@ -27,6 +28,19 @@ pub struct Scene {
 
 fn outline(r: &Rect) -> Rect {
     Rect::new(r.x - 2, r.y - 1, r.w + 4, r.h + 2)
+}
+
+fn reading_order(matches: &[Match]) -> Vec<Match> {
+    let mut sorted = matches.to_vec();
+    sorted.sort_by_key(|m| (m.near, m.rect.y + m.rect.h / 2, m.rect.x));
+    let same_row = |a: &Match, b: &Match| {
+        let apart = (b.rect.y + b.rect.h / 2) - (a.rect.y + a.rect.h / 2);
+        a.near == b.near && 3 * apart < a.rect.h.min(b.rect.h)
+    };
+    for row in sorted.chunk_by_mut(same_row) {
+        row.sort_by_key(|m| m.rect.x);
+    }
+    sorted
 }
 
 fn luma(px: &[u8]) -> f32 {
@@ -86,6 +100,7 @@ impl Scene {
             size,
             font_height,
             matches: Vec::new(),
+            chosen: None,
             finished: false,
         };
         scene.draw_bar(&Input::default());
@@ -124,9 +139,38 @@ impl Scene {
             found.retain(|m| !m.near);
         }
         let old = std::mem::replace(&mut self.matches, found);
+        let kept = self.chosen.filter(|c| self.matches.contains(c));
+        let changed = kept != self.chosen;
+        self.chosen = kept;
+        self.redraw(input, &old, changed);
+    }
+
+    pub fn chosen(&self) -> Option<Rect> {
+        self.chosen.map(|m| m.rect)
+    }
+
+    pub fn choose(&mut self, input: &Input, back: bool) {
+        let order = reading_order(&self.matches);
+        if order.is_empty() {
+            return;
+        }
+        let last = order.len() - 1;
+        let now = self.chosen.and_then(|c| order.iter().position(|m| *m == c));
+        let next = match (now, back) {
+            (None, false) => 0,
+            (None, true) => last,
+            (Some(i), false) => (i + 1) % order.len(),
+            (Some(i), true) => i.checked_sub(1).unwrap_or(last),
+        };
+        self.chosen = Some(order[next]);
+        let old = self.matches.clone();
+        self.redraw(input, &old, true);
+    }
+
+    fn redraw(&mut self, input: &Input, old: &[Match], all: bool) {
         let mut gone: Vec<Rect> = old
             .iter()
-            .filter(|m| !self.matches.contains(m))
+            .filter(|m| all || !self.matches.contains(m))
             .map(|m| outline(&m.rect))
             .collect();
         let hides_more = self.covered(&self.home) > self.covered(&self.away);
@@ -175,7 +219,12 @@ impl Scene {
             return;
         }
         let accent = self.style.accent;
-        let kind = if m.near { self.config.near } else { Some(self.config.exact) };
+        let kind = match self.chosen {
+            Some(chosen) if chosen == *m => Some(Mark::Fill),
+            _ if m.near => self.config.near,
+            Some(_) if self.config.exact == Mark::Fill => Some(Mark::Outline),
+            _ => Some(self.config.exact),
+        };
         let r = area;
         let base = Rect::new(r.x, r.bottom() - 2, r.w, 2);
         let sides = [
@@ -229,7 +278,11 @@ impl Scene {
         let known = !self.matches.is_empty() || (self.finished && self.notices.is_empty());
         let mut right = self.notices.clone();
         if self.config.count && !blank && known {
-            right.push(self.matches.len().to_string());
+            let total = self.matches.len();
+            let at = self.chosen.and_then(|c| {
+                reading_order(&self.matches).iter().position(|m| *m == c)
+            });
+            right.push(at.map_or(total.to_string(), |i| format!("{}/{total}", i + 1)));
         }
         let mut room = Rect::new(bar.x + pad, bar.y, bar.w - 2 * pad, bar.h).intersect(&bar);
         if !right.is_empty() {
@@ -364,6 +417,53 @@ mod tests {
         let mut s = with(&[("avoid", "no")]);
         s.update(&typed("ab"), vec![under]);
         assert_eq!(s.bar, home);
+    }
+
+    #[test]
+    fn choosing_walks_in_reading_order_and_wraps() {
+        let mut s = scene();
+        let found = [
+            hit(300, 303, false),
+            hit(100, 200, true),
+            hit(400, 100, false),
+            hit(100, 300, false),
+        ];
+        let input = typed("ab");
+        s.update(&input, found.to_vec());
+        assert_eq!(s.chosen(), None);
+        let mut walk = |back| {
+            s.choose(&input, back);
+            s.chosen().unwrap()
+        };
+        let order = [found[2], found[3], found[0], found[1], found[2]].map(|m| m.rect);
+        assert_eq!([false; 5].map(&mut walk), order);
+        assert_eq!(walk(true), found[1].rect);
+    }
+
+    #[test]
+    fn only_the_chosen_match_is_filled() {
+        let accent = Style::default().accent;
+        let (a, b) = (hit(100, 100, false), hit(300, 100, false));
+        let mut s = scene();
+        let input = typed("ab");
+        s.update(&input, vec![a, b]);
+        s.choose(&input, false);
+        assert_eq!(pixel(&s, 130, 110), accent);
+        assert_eq!(pixel(&s, 330, 110), [200; 3]);
+        assert_eq!(pixel(&s, 298, 110), accent);
+        s.update(&input, vec![a, b, hit(500, 100, false)]);
+        assert_eq!(s.chosen(), Some(a.rect));
+        s.update(&typed("abc"), vec![b]);
+        assert_eq!(s.chosen(), None);
+        assert_eq!(pixel(&s, 330, 110), accent);
+        assert_eq!(pixel(&s, 130, 110), [200; 3]);
+    }
+
+    #[test]
+    fn choosing_without_matches_does_nothing() {
+        let mut s = scene();
+        s.choose(&typed("ab"), false);
+        assert_eq!(s.chosen(), None);
     }
 
     #[test]

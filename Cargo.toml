@@ -1,0 +1,23 @@
+[package]
+name = "glint"
+version = "0.1.0"
+edition = "2024"
+default-run = "glint"
+
+[dependencies]
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
+crossbeam-channel = "0.5"
+libc = "0.2"
+tiny-skia = "0.12"
+x11rb = { version = "0.14", features = ["allow-unsafe-code", "shm", "xkb"] }
+xkbcommon = { version = "0.9", features = ["x11"] }
+zeroize = "1.9"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+[profile.dev]
+opt-level = 2

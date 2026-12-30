@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Find any word on the screen"
 license = "MIT"
+repository = "https://github.com/saeeedhany/glint"
 readme = "README.md"
 default-run = "glint"
 

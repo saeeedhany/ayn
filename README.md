@@ -16,6 +16,8 @@ It runs on X11 and reads any language Tesseract supports. Nothing runs in the ba
 You need Rust, curl, fontconfig, libxcb, libxkbcommon with X11 support, and Tesseract with its development files.
 
 ```
+git clone https://github.com/saeeedhany/glint
+cd glint
 ./install.sh
 ```
 

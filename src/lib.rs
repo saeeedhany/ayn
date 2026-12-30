@@ -1,10 +1,12 @@
 pub mod capture;
+pub mod input;
 pub mod matcher;
 pub mod overlay;
 pub mod reader;
 pub mod scene;
 pub mod shm;
 pub mod tess;
+pub mod style;
 pub mod text;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

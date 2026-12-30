@@ -31,7 +31,8 @@ fn fill(text: &mut TextRenderer, words: &str, size: f32, dark: bool) -> (Frame, 
     while y < 1040 {
         let word = words[(n * 7 + n / words.len()) % words.len()];
         let raster = text.raster(word, size);
-        frame.blend(&raster, x, y, fg, 1.0);
+        let all = frame.bounds();
+        frame.blend(&raster, x, y, fg, &all);
         placed.push((word.into(), Rect::new(x, y, raster.width, raster.height)));
         n += 1;
         x += raster.width + (size * 0.35) as i32;
@@ -109,7 +110,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         return Ok(());
     }
-    let mut text = TextRenderer::new();
+    let mut text = TextRenderer::new("Noto Sans", "Noto Sans Arabic");
     let mixed = format!("{ENGLISH} {ARABIC}");
     let screens = [
         ("light 11", fill(&mut text, ENGLISH, 11.0, false)),

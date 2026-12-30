@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, TryRecvError, bounded};
+use crossbeam_channel::{Receiver, TryRecvError};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
 use x11rb::protocol::Event;
@@ -14,21 +14,21 @@ use x11rb::protocol::xproto::*;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
 use x11rb::{COPY_DEPTH_FROM_PARENT, CURRENT_TIME, NONE};
-use xkbcommon::xkb;
-use zeroize::Zeroize;
+use xkbcommon::xkb::{self, Keysym};
 
 use crate::capture::{CaptureError, capture};
+use crate::input::{Edit, Input};
 use crate::matcher::find;
 use crate::reader::{ReadEvent, ReaderConfig, read_all};
 use crate::scene::Scene;
 use crate::shm::Shm;
+use crate::style::{Style, dpi};
 use crate::text::TextRenderer;
 use crate::{Line, Rect};
 
 const GRAB_PATIENCE: Duration = Duration::from_millis(300);
 const HOLD_LIMIT: Duration = Duration::from_secs(5);
 const IDLE_LIMIT: Duration = Duration::from_secs(120);
-const FRAME_TIME: i32 = 8;
 const READ_POLL: i32 = 15;
 const LINGER: Duration = Duration::from_secs(2);
 
@@ -37,6 +37,7 @@ pub enum OverlayError {
     AlreadyOpen,
     KeyboardBusy,
     Keyboard,
+    Fonts,
     Capture(CaptureError),
     X11(String),
 }
@@ -47,6 +48,7 @@ impl fmt::Display for OverlayError {
             Self::AlreadyOpen => write!(f, "glint is already open"),
             Self::KeyboardBusy => write!(f, "another program is holding the keyboard"),
             Self::Keyboard => write!(f, "the keyboard layout could not be read"),
+            Self::Fonts => write!(f, "the fonts could not be loaded"),
             Self::Capture(e) => write!(f, "{e}"),
             Self::X11(e) => write!(f, "display error: {e}"),
         }
@@ -73,9 +75,8 @@ struct Keyboard {
 
 enum Key {
     Close,
-    Clear,
-    Erase,
-    Text(String),
+    Edit(Edit),
+    Paste { clipboard: bool },
     Other,
 }
 
@@ -101,24 +102,48 @@ impl Keyboard {
         self.state.update_mask(bits & 0xff, 0, 0, 0, 0, (bits >> 13) & 3);
         let code = xkb::Keycode::new(event.detail.into());
         let ctrl = event.state.contains(KeyButMask::CONTROL);
-        let keymap = self.state.get_keymap();
-        let is_u = (0..keymap.num_layouts())
-            .any(|l| keymap.key_get_syms_by_level(code, l, 0) == [xkb::Keysym::u]);
-        match self.state.key_get_one_sym(code) {
-            xkb::Keysym::Escape => Key::Close,
-            xkb::Keysym::BackSpace if ctrl => Key::Clear,
-            xkb::Keysym::BackSpace => Key::Erase,
-            _ if ctrl && is_u => Key::Clear,
-            _ if ctrl => Key::Other,
-            _ if event.state.intersects(KeyButMask::MOD1 | KeyButMask::MOD4) => Key::Other,
-            _ => {
-                let text = self.state.key_get_utf8(code);
-                if text.is_empty() || text.chars().any(char::is_control) {
-                    Key::Other
-                } else {
-                    Key::Text(text)
-                }
-            }
+        let alt = event.state.contains(KeyButMask::MOD1);
+        let shift = event.state.contains(KeyButMask::SHIFT);
+        let key = self.state.key_get_one_sym(code);
+        match key {
+            Keysym::Escape | Keysym::Return | Keysym::KP_Enter => return Key::Close,
+            Keysym::BackSpace => return Key::Edit(Edit::Backspace),
+            Keysym::Delete | Keysym::KP_Delete => return Key::Edit(Edit::Delete),
+            Keysym::Left | Keysym::KP_Left if ctrl => return Key::Edit(Edit::WordLeft),
+            Keysym::Right | Keysym::KP_Right if ctrl => return Key::Edit(Edit::WordRight),
+            Keysym::Left | Keysym::KP_Left => return Key::Edit(Edit::Left),
+            Keysym::Right | Keysym::KP_Right => return Key::Edit(Edit::Right),
+            Keysym::Home | Keysym::KP_Home => return Key::Edit(Edit::Home),
+            Keysym::End | Keysym::KP_End => return Key::Edit(Edit::End),
+            _ => {}
+        }
+        if ctrl || alt {
+            let keymap = self.state.get_keymap();
+            let latin = (0..keymap.num_layouts())
+                .flat_map(|l| keymap.key_get_syms_by_level(code, l, 0).to_vec())
+                .find_map(|k| k.key_char().filter(char::is_ascii));
+            return match latin {
+                Some('a') if ctrl => Key::Edit(Edit::Home),
+                Some('b') if ctrl => Key::Edit(Edit::Left),
+                Some('d') if ctrl => Key::Edit(Edit::Delete),
+                Some('e') if ctrl => Key::Edit(Edit::End),
+                Some('f') if ctrl => Key::Edit(Edit::Right),
+                Some('h') if ctrl => Key::Edit(Edit::Backspace),
+                Some('u') if ctrl => Key::Edit(Edit::DeleteToStart),
+                Some('w') if ctrl => Key::Edit(Edit::DeleteWord),
+                Some('y') if ctrl => Key::Paste { clipboard: shift },
+                Some('c' | 'g' | 'm' | '[') if ctrl => Key::Close,
+                Some('b') => Key::Edit(Edit::WordLeft),
+                Some('f') => Key::Edit(Edit::WordRight),
+                _ => Key::Other,
+            };
+        }
+        let text = self.state.key_get_utf8(code);
+        let typed = !text.is_empty() && !text.chars().any(char::is_control);
+        if typed && !event.state.contains(KeyButMask::MOD4) {
+            Key::Edit(Edit::Insert(text))
+        } else {
+            Key::Other
         }
     }
 }
@@ -191,76 +216,65 @@ fn wait(conn: &XCBConnection, timeout: i32) {
 struct Session {
     scene: Scene,
     lines: Vec<Line>,
-    query: String,
+    input: Input,
 }
 
 impl Session {
-    fn search(&mut self) {
-        let found = find(&self.lines, &self.query);
-        self.scene.set_matches(&found, Instant::now());
+    fn refresh(&mut self) {
+        self.scene.update(&self.input, find(&self.lines, self.input.text()));
     }
 
-    fn key(&mut self, key: Key) -> bool {
-        match key {
-            Key::Close => return false,
-            Key::Other => return true,
-            Key::Clear => self.query.zeroize(),
-            Key::Erase => {
-                self.query.pop();
-            }
-            Key::Text(mut text) => {
-                self.query.push_str(&text);
-                text.zeroize();
-            }
-        }
-        self.scene.set_query(&self.query);
-        self.search();
-        true
+    fn edit(&mut self, edit: Edit) {
+        self.input.apply(edit);
+        self.refresh();
     }
 
     fn drain(&mut self, events: &Receiver<ReadEvent>) -> bool {
-        let before = self.lines.len();
-        let more = loop {
+        let mut changed = false;
+        loop {
             match events.try_recv() {
                 Ok(ReadEvent::Lines(lines)) => self.lines.extend(lines),
-                Ok(ReadEvent::Progress { done, total }) => self.scene.set_progress(done, total),
                 Ok(ReadEvent::MissingLanguage(lang)) => {
-                    self.scene.set_notice(format!("Language data missing: {lang}"));
+                    self.scene.add_notice(format!("missing language: {lang}"));
                 }
-                Ok(ReadEvent::Failed) => {
-                    self.scene.set_notice("Part of the screen could not be read".into());
+                Ok(ReadEvent::Failed) => self.scene.add_notice("could not read all text".into()),
+                Ok(ReadEvent::Progress { .. }) => continue,
+                Ok(ReadEvent::Done) | Err(TryRecvError::Disconnected) => {
+                    self.scene.finish();
+                    self.refresh();
+                    return false;
                 }
-                Ok(ReadEvent::Done) | Err(TryRecvError::Disconnected) => break false,
-                Err(TryRecvError::Empty) => break true,
+                Err(TryRecvError::Empty) => break,
             }
-        };
-        if self.lines.len() != before {
-            self.search();
+            changed = true;
         }
-        if !more {
-            self.scene.finish(Instant::now());
+        if changed {
+            self.refresh();
         }
-        more
+        true
     }
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.query.zeroize();
-    }
+fn pasted(conn: &XCBConnection, window: u32, property: u32) -> Result<String, OverlayError> {
+    let reply = conn.get_property(true, window, property, AtomEnum::ANY, 0, 1024)?.reply()?;
+    let text = String::from_utf8_lossy(&reply.value).into_owned();
+    Ok(text.lines().next().unwrap_or_default().replace(char::is_control, " "))
 }
 
 pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
     let begun = Instant::now();
-    let fonts = {
-        let (send, receive) = bounded(1);
-        thread::spawn(move || send.send(TextRenderer::new()));
-        receive
-    };
+    let text = thread::spawn(TextRenderer::like_dmenu);
     let (conn, number) =
         XCBConnection::connect(None).map_err(|e| OverlayError::X11(e.to_string()))?;
     let screen = conn.setup().roots[number].clone();
     let root = screen.root;
+    let resources = conn
+        .get_property(false, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, 0, 1 << 20)?
+        .reply()?;
+    let resources = String::from_utf8_lossy(&resources.value).into_owned();
+    let dpi = dpi(&resources, screen.height_in_pixels, screen.height_in_millimeters);
+    let utf8 = conn.intern_atom(false, b"UTF8_STRING")?.reply()?.atom;
+    let clip = conn.intern_atom(false, b"CLIPBOARD")?.reply()?.atom;
     let lock = conn.intern_atom(false, b"GLINT_LOCK")?.reply()?.atom;
     if conn.get_selection_owner(lock)?.reply()?.owner != NONE {
         return Err(OverlayError::AlreadyOpen);
@@ -303,13 +317,14 @@ pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
     let shm = Shm::new(&conn, width as usize * height as usize * 4)?;
     let mut window = Window { conn: &conn, id, gc, depth: screen.root_depth, shm };
     let stop = Arc::new(AtomicBool::new(false));
+    let text = text.join().map_err(|_| OverlayError::Fonts)?;
     let mut session = Session {
-        scene: Scene::new(frame.clone(), Instant::now()),
+        scene: Scene::new(frame.clone(), text, Style::from_resources(&resources), dpi),
         lines: Vec::new(),
-        query: String::with_capacity(4096),
+        input: Input::default(),
     };
     conn.map_window(id)?;
-    let areas = session.scene.draw(Instant::now());
+    let areas = session.scene.take_damage();
     window.present(&session.scene, &areas)?;
     if std::env::var_os("GLINT_TIMING").is_some() {
         eprintln!("visible after {} ms", begun.elapsed().as_millis());
@@ -317,7 +332,6 @@ pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
     let events = read_all(frame, pointer.root_y.into(), cfg, stop.clone());
 
     let mut reading = true;
-    let mut fonts = Some(fonts);
     let mut open = true;
     let mut touched = Instant::now();
     let mut waiting = None;
@@ -326,7 +340,18 @@ pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
             match event {
                 Event::KeyPress(e) => {
                     touched = Instant::now();
-                    open &= session.key(keyboard.press(&e));
+                    match keyboard.press(&e) {
+                        Key::Close => open = false,
+                        Key::Edit(edit) => session.edit(edit),
+                        Key::Paste { clipboard } => {
+                            let from = if clipboard { clip } else { AtomEnum::PRIMARY.into() };
+                            conn.convert_selection(id, from, utf8, utf8, CURRENT_TIME)?;
+                        }
+                        Key::Other => {}
+                    }
+                }
+                Event::SelectionNotify(e) if e.property != NONE => {
+                    session.edit(Edit::Insert(pasted(&conn, id, e.property)?));
                 }
                 Event::CreateNotify(e) => {
                     let covers = e.width >= width && e.height >= height;
@@ -339,24 +364,16 @@ pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
                 _ => {}
             }
         }
-        if let Some(text) = fonts.as_ref().and_then(|f| f.try_recv().ok()) {
-            session.scene.set_text_renderer(text);
-            fonts = None;
-        }
         if reading {
             reading = session.drain(&events);
         }
-        let now = Instant::now();
-        let areas = session.scene.draw(now);
+        let areas = session.scene.take_damage();
         if !areas.is_empty() {
             window.present(&session.scene, &areas)?;
         }
         if open {
-            let timeout = match (session.scene.is_animating(now), reading || fonts.is_some()) {
-                (true, _) => FRAME_TIME,
-                (_, true) => READ_POLL,
-                _ => IDLE_LIMIT.saturating_sub(touched.elapsed()).as_millis() as i32 + 1,
-            };
+            let left = IDLE_LIMIT.saturating_sub(touched.elapsed());
+            let timeout = if reading { READ_POLL } else { left.as_millis() as i32 + 1 };
             conn.flush()?;
             waiting = conn.poll_for_event()?;
             if waiting.is_none() {

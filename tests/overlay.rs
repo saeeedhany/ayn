@@ -7,7 +7,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use common::screen;
-use glint::Frame;
+use glint::{Frame, Rect};
 use glint::capture::capture;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
@@ -88,14 +88,21 @@ impl Desk {
 
     fn launch(&self) -> Child {
         let child = self.command(env!("CARGO_BIN_EXE_glint")).spawn().unwrap();
-        wait_for(|| (self.pixel(5, 5)[0] < 130).then_some(()));
+        wait_for(|| self.is_open().then_some(()));
         child
     }
 
-    fn pixel(&self, x: usize, y: usize) -> [u8; 3] {
+    fn is_open(&self) -> bool {
+        self.shows([0x5e, 0x5b, 0x56], Rect::new(1907, 10, 1, 60))
+    }
+
+    fn shows(&self, [r, g, b]: [u8; 3], area: Rect) -> bool {
         let shot = capture(&self.conn, &self.root).unwrap();
-        let i = (y * 1920 + x) * 4;
-        shot.bgrx[i..i + 3].try_into().unwrap()
+        (area.y..area.bottom()).any(|y| {
+            let start = (y * 1920 + area.x) as usize * 4;
+            let row = &shot.bgrx[start..start + area.w as usize * 4];
+            row.chunks(4).any(|p| p[..3] == [b, g, r])
+        })
     }
 
     fn keyboard_is_free(&self) -> bool {
@@ -109,12 +116,8 @@ impl Desk {
         free
     }
 
-    fn is_lit(&self, (x, y): (usize, usize)) -> bool {
-        let shot = capture(&self.conn, &self.root).unwrap();
-        (y..y + 24).any(|y| {
-            let start = (y * 1920 + x) * 4;
-            shot.bgrx[start..start + 50 * 4].chunks(4).any(|p| p[..3] == [255; 3])
-        })
+    fn is_lit(&self, (x, y): (i32, i32)) -> bool {
+        self.shows([0xc8, 0xa4, 0x6b], Rect::new(x, y, 50, 24))
     }
 }
 
@@ -144,8 +147,8 @@ fn words() -> Frame {
     screen(&[("harbor", 18.0, 300, 500), ("window", 18.0, 900, 700)], false)
 }
 
-const HARBOR: (usize, usize) = (300, 500);
-const WINDOW: (usize, usize) = (900, 700);
+const HARBOR: (i32, i32) = (300, 500);
+const WINDOW: (i32, i32) = (900, 700);
 
 #[test]
 fn typing_highlights_and_editing_updates() {
@@ -162,6 +165,17 @@ fn typing_highlights_and_editing_updates() {
     desk.keys(&["key", "Escape"]);
     assert!(ends(child).success());
     assert!(desk.keyboard_is_free());
+}
+
+#[test]
+fn edits_like_dmenu() {
+    let desk = Desk::new(&words(), "us");
+    let child = desk.launch();
+    desk.keys(&["type", "foo arborx"]);
+    desk.keys(&["key", "BackSpace", "ctrl+Left", "ctrl+w", "h", "ctrl+e"]);
+    wait_for(|| desk.is_lit(HARBOR).then_some(()));
+    desk.keys(&["key", "Return"]);
+    assert!(ends(child).success());
 }
 
 #[test]
@@ -198,7 +212,7 @@ fn exits_when_keyboard_is_held() {
     grab.unwrap().reply().unwrap();
     let child = desk.command(env!("CARGO_BIN_EXE_glint")).spawn().unwrap();
     assert!(!ends(child).success());
-    assert_eq!(desk.pixel(5, 5), [255; 3]);
+    assert!(!desk.is_open());
 }
 
 #[test]
@@ -218,7 +232,7 @@ fn closes_during_reading() {
     let child = desk.launch();
     desk.keys(&["key", "Escape"]);
     let start = Instant::now();
-    wait_for(|| (desk.pixel(5, 5) == [255; 3] && desk.keyboard_is_free()).then_some(()));
+    wait_for(|| (!desk.is_open() && desk.keyboard_is_free()).then_some(()));
     assert!(start.elapsed() < Duration::from_millis(100), "{:?}", start.elapsed());
     assert!(ends(child).success());
 }
@@ -278,7 +292,7 @@ fn waits_while_the_hotkey_is_held() {
     desk.raw_key(3, 41);
     desk.conn.ungrab_keyboard(CURRENT_TIME).unwrap();
     desk.conn.sync().unwrap();
-    wait_for(|| (desk.pixel(5, 5)[0] < 130).then_some(()));
+    wait_for(|| desk.is_open().then_some(()));
     desk.keys(&["key", "Escape"]);
     assert!(ends(child).success());
 }

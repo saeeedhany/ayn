@@ -47,32 +47,27 @@ Asking apps for their text through the accessibility system was ruled out: many 
 
 ## Experience
 
+Revised after first use: it should look and behave like dmenu, plain and calm.
+
 ```
-+----------------------------------------------+
-|  (screen frozen and slightly dimmed)         |
-|                                              |
-|   $ git [commit] -m      undo a [commit]     |
-|                                              |
-|          +----------------------------+      |
-|          | commit                   2 |      |
-|          +====================--------+      |
-+----------------------------------------------+
+                                 +------------------------+
+                                 | commit|              2 |
+                                 +------------------------+
+   $ git [commit] -m      undo a [commit]
 ```
 
-1. The hotkey freezes the screen, dims it gently, and shows a small search box near the bottom.
-2. A thin line under the box shows reading progress, then fades away.
-3. Matches return to full brightness with a soft glowing outline. Each one eases in over about 120 ms.
-4. The box shows the match count. While reading continues, the count can grow.
-5. If reading is finished and nothing matches, the count shows 0 and the box gives a small shake.
-6. Backspace edits, Ctrl+U clears, and Esc or a mouse click closes.
-7. The search box moves to the top if it would cover a match.
+1. The bar has the size, place, font, colors and border of the owner's dmenu, read from Xresources.
+2. The screen keeps its normal look. There is no dimming, glow, animation or progress line.
+3. Exact matches get a flat fill in the dwm accent color. Near matches get a thin outline.
+4. The count sits on the right. A problem, such as a missing language, is written there instead.
+5. Typing and editing use the dmenu keys. Esc, Enter or a click closes.
 
 ## Matching
 
 1. Case is ignored, and part of a word matches. The highlight covers only the matching letters.
 2. A phrase matches across words on the same line.
 3. Arabic ignores diacritics and tatweel, and treats the forms of alef as one letter.
-4. For queries of five letters or more, one wrong letter is tolerated, because reading is imperfect. These near matches get a dimmer outline.
+4. For queries of five letters or more, one wrong letter is tolerated, because reading is imperfect. These near matches get an outline instead of a fill.
 
 ## Structure
 
@@ -81,7 +76,7 @@ One Rust binary with five parts, each testable alone:
 1. **capture**: takes the screen into shared memory through X11.
 2. **reader**: prepares tiles and runs Tesseract through its library, with one engine per worker thread. It emits letters with their positions.
 3. **matcher**: pure logic. Takes letters and a query, returns rectangles.
-4. **overlay**: a fullscreen X11 window that draws the frozen capture, dimming, highlights and search box. It needs no transparency from picom and is not managed by dwm.
+4. **overlay**: a fullscreen X11 window that draws the frozen capture, the marks and the bar. It needs no transparency from picom and is not managed by dwm.
 5. **app**: connects the parts through channels and owns startup and shutdown.
 
 Flow: capture, show the overlay, read tiles in parallel, send each result to the matcher, redraw only what changed.

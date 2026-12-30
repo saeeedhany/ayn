@@ -1,16 +1,18 @@
 # Glint
 
-Find any word on your screen. Press a hotkey, type, and every visible match lights up, in any app, including text inside images.
+Find any word on your screen. Press a hotkey, type, and every visible match is marked, in any app, including text inside images. It looks and types like dmenu.
 
 Works on X11, in English and Arabic.
 
 ## Use
 
 1. Type to search. Part of a word is enough, and case is ignored.
-2. Backspace edits. Ctrl+U clears.
-3. Esc or a mouse click closes.
+2. The dmenu editing keys work, such as Ctrl+W, Ctrl+U, Ctrl+A, Ctrl+E and Ctrl+Y.
+3. Esc, Enter or a mouse click closes.
 
-A dimmer outline marks a near match, one letter away from what you typed.
+A filled mark is an exact match. An outline is a near match, one letter away from what you typed. The number on the right is the count.
+
+Colors come from the `dmenu.*` and `dwm.accentcolor` entries in Xresources.
 
 ## Install
 

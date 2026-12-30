@@ -9,7 +9,7 @@ depends=(tesseract tesseract-data-eng libxcb libxkbcommon-x11 fontconfig gcc-lib
 makedepends=(cargo git)
 optdepends=("tesseract-data-ara: Arabic, other languages work the same way")
 _models=https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0
-source=("glint::git+https://github.com/saeeedhany/glint.git"$startdir/../..")" "eng-fast-4.1.0.traineddata::$_models/eng.traineddata")
+source=("glint::git+https://github.com/saeeedhany/glint.git" "eng-fast-4.1.0.traineddata::$_models/eng.traineddata")
 sha256sums=(SKIP 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2)
 
 build() {

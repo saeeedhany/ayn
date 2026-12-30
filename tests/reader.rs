@@ -36,6 +36,72 @@ fn reads_english_with_close_boxes() {
     assert_eq!(find(&lines, "commit").len(), 1);
 }
 
+fn ink(word: &str, size: f32) -> (i32, i32) {
+    let frame = screen(&[(word, size, 10, 10)], false);
+    let dark = frame.bgrx.chunks(4).enumerate().filter(|(_, p)| p[0] < 190);
+    let columns: Vec<i32> = dark.map(|(i, _)| i as i32 % 1920 - 10).collect();
+    (*columns.iter().min().unwrap(), *columns.iter().max().unwrap() + 1)
+}
+
+#[test]
+fn marks_cover_whole_words() {
+    let sentences = [
+        "We reached the harbor just after sunrise. The market was",
+        "Coffee near our small corner, then another long walk",
+        "never render over their former letter for hours",
+    ];
+    let mut wrong = Vec::new();
+    let mut checked = 0;
+    for (row, sentence) in sentences.iter().enumerate() {
+        for size in [13.0, 16.0, 19.0] {
+            let words: Vec<&str> = sentence.split(' ').collect();
+            let y = 300 + row as i32 * 40;
+            let mut x = 85;
+            let (mut items, mut edges) = (Vec::new(), Vec::new());
+            for word in &words {
+                let (left, right) = ink(word, size);
+                items.push((*word, size, x - left, y));
+                edges.push((x, x + right - left));
+                x += right - left + (size * 0.3).round() as i32;
+            }
+            for dark in [false, true] {
+                let (lines, _) = read(screen(&items, dark), small());
+                for (word, (left, right)) in words.iter().zip(&edges) {
+                    let near = |m: &&glint::Match| (m.rect.right() - right).abs() < 20;
+                    let found = find(&lines, word);
+                    let Some(m) = found.iter().filter(|m| !m.near).find(near) else { continue };
+                    checked += 1;
+                    let (start, end) = (m.rect.x - left, m.rect.right() - right);
+                    if start.abs() > 1 || end.abs() > 1 || m.rect.h > size as i32 * 3 / 2 {
+                        wrong.push(format!("{word} {size} start {start} end {end} h {}", m.rect.h));
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 120, "only {checked} words were read");
+    assert!(wrong.is_empty(), "{} of {checked}: {wrong:#?}", wrong.len());
+}
+
+#[test]
+fn marks_reach_the_last_letter() {
+    let text = "We reached the harbor just after sunrise. The market was";
+    let mut wrong = Vec::new();
+    for size in [13.0, 16.0, 19.0] {
+        let end = ink("We reached the harbor", size).1;
+        for x in 80..88 {
+            let (lines, _) = read(screen(&[(text, size, x, 500)], false), small());
+            let m = find(&lines, "harbor");
+            assert_eq!(m.len(), 1, "{size} at {x}");
+            let off = m[0].rect.right() - x - end;
+            if !(-1..=2).contains(&off) || m[0].rect.h > size as i32 * 3 / 2 {
+                wrong.push((size, x, off, m[0].rect.h));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 #[test]
 fn reads_arabic() {
     let frame = screen(&[("مرحبا بالعالم", 24.0, 300, 500)], false);

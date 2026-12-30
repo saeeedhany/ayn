@@ -2,7 +2,7 @@
 
 Find any word on your screen. Press a hotkey, type, and every visible match is marked, in any program, including text inside images.
 
-![Searching for harbor marks the word in a document, a terminal and a picture](docs/images/glint.png)
+![Searching for screen marks the word in a browser, a terminal and an editor](docs/images/glint.png)
 
 It runs on X11 and reads any language Tesseract supports. Nothing runs in the background.
 

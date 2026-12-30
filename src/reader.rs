@@ -6,6 +6,7 @@ use std::thread;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use zeroize::Zeroizing;
 
+use crate::fit::fit;
 use crate::tess::{Engine, Reading, find_language};
 use crate::{Frame, Line, Rect};
 
@@ -166,6 +167,7 @@ fn read_area(
         for glyph in &mut line.glyphs {
             glyph.rect = to_screen(glyph.rect, area, scale);
         }
+        fit(shared.frame, line);
     }
     reading.text_width = (reading.text_width as f32 / scale) as i32;
     for rect in &mut reading.doubtful {

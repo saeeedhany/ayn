@@ -5,7 +5,7 @@ const NEAR_MIN: usize = 5;
 fn push_normalized(text: &str, out: &mut Vec<char>) {
     for c in text.chars().flat_map(char::to_lowercase) {
         match c {
-            '\u{064B}'..='\u{0652}' | '\u{0670}' | '\u{0640}' => {}
+            '\u{064B}'..='\u{0652}' | '\u{0670}' | '\u{0640}' | '\u{200E}' | '\u{200F}' => {}
             'أ' | 'إ' | 'آ' | 'ٱ' => out.push('ا'),
             c if c.is_whitespace() => {
                 if out.last().is_some_and(|l| *l != ' ') {
@@ -102,7 +102,7 @@ pub fn find(lines: &[Line], query: &str) -> Vec<Match> {
 }
 
 fn drop_overlapping(mut found: Vec<Match>) -> Vec<Match> {
-    found.sort_by_key(|m| (m.near, m.rect.y));
+    found.sort_by_key(|m| (m.near, m.rect.h));
     let mut kept: Vec<Match> = Vec::with_capacity(found.len());
     for m in found {
         let same = |k: &Match| {
@@ -202,6 +202,15 @@ mod tests {
             g.rect.y += 2;
         }
         assert_eq!(find(&[shifted, line("commit")], "commit"), vec![exact(0, 60)]);
+    }
+
+    #[test]
+    fn tighter_box_wins() {
+        let mut loose = line("commit");
+        for g in &mut loose.glyphs {
+            g.rect = Rect::new(g.rect.x, -12, g.rect.w, 28);
+        }
+        assert_eq!(find(&[loose, line("commit")], "commit"), vec![exact(0, 60)]);
     }
 
     #[test]

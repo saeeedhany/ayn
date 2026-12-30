@@ -11,6 +11,7 @@ const LEVEL_LINE: c_int = 2;
 const LEVEL_WORD: c_int = 3;
 const LEVEL_SYMBOL: c_int = 4;
 const MIN_CONFIDENCE: f32 = 40.0;
+const SURE_CONFIDENCE: f32 = 80.0;
 
 unsafe extern "C" {
     fn TessBaseAPICreate() -> *mut c_void;
@@ -78,14 +79,26 @@ impl fmt::Display for EngineError {
 
 impl std::error::Error for EngineError {}
 
-pub fn default_data_dir() -> PathBuf {
-    std::env::var_os("TESSDATA_PREFIX")
+fn data_dirs() -> Vec<PathBuf> {
+    let own = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| "/usr/share/tessdata".into())
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")))
+        .map(|d| d.join("glint/tessdata"));
+    let system = std::env::var_os("TESSDATA_PREFIX").map(PathBuf::from);
+    own.into_iter().chain(system).chain(["/usr/share/tessdata".into()]).collect()
 }
 
-pub fn has_language(dir: &Path, lang: &str) -> bool {
-    dir.join(format!("{lang}.traineddata")).is_file()
+pub fn find_language(data_dir: Option<&Path>, lang: &str) -> Option<PathBuf> {
+    let dirs = data_dir.map_or_else(data_dirs, |d| vec![d.to_path_buf()]);
+    let file = format!("{lang}.traineddata");
+    dirs.into_iter().find(|d| d.join(&file).is_file())
+}
+
+#[derive(Debug, Default)]
+pub struct Reading {
+    pub lines: Vec<Line>,
+    pub doubtful: Vec<Rect>,
+    pub text_width: i32,
 }
 
 pub struct Engine {
@@ -93,14 +106,12 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(data_dir: Option<&Path>, langs: &str) -> Result<Self, EngineError> {
-        let dir = data_dir.map(Path::to_path_buf).unwrap_or_else(default_data_dir);
-        if let Some(lang) = langs.split('+').find(|l| !has_language(&dir, l)) {
-            return Err(EngineError::MissingLanguage(lang.into()));
-        }
+    pub fn new(data_dir: Option<&Path>, lang: &str) -> Result<Self, EngineError> {
+        let dir = find_language(data_dir, lang)
+            .ok_or_else(|| EngineError::MissingLanguage(lang.into()))?;
         let dir = dir.to_str().and_then(|d| CString::new(d).ok());
         let dir = dir.ok_or(EngineError::Start)?;
-        let langs = CString::new(langs).map_err(|_| EngineError::Start)?;
+        let lang = CString::new(lang).map_err(|_| EngineError::Start)?;
         unsafe {
             omp_set_num_threads(1);
             let engine = Self { api: TessBaseAPICreate() };
@@ -112,7 +123,7 @@ impl Engine {
                 c"debug_file".as_ptr(),
                 c"/dev/null".as_ptr(),
             );
-            if TessBaseAPIInit2(engine.api, dir.as_ptr(), langs.as_ptr(), LSTM_ONLY) != 0 {
+            if TessBaseAPIInit2(engine.api, dir.as_ptr(), lang.as_ptr(), LSTM_ONLY) != 0 {
                 return Err(EngineError::Start);
             }
             TessBaseAPISetPageSegMode(engine.api, SPARSE_TEXT);
@@ -120,7 +131,7 @@ impl Engine {
         }
     }
 
-    pub fn read(&mut self, gray: &[u8], w: u32, h: u32) -> Result<Vec<Line>, EngineError> {
+    pub fn read(&mut self, gray: &[u8], w: u32, h: u32) -> Result<Reading, EngineError> {
         if w == 0 || h == 0 || gray.len() != w as usize * h as usize {
             return Err(EngineError::BadImage);
         }
@@ -128,33 +139,42 @@ impl Engine {
             TessBaseAPISetImage(self.api, gray.as_ptr(), w as i32, h as i32, 1, w as i32);
             TessBaseAPISetSourceResolution(self.api, 150);
             let ok = TessBaseAPIRecognize(self.api, ptr::null_mut()) == 0;
-            let lines = if ok { self.collect() } else { Vec::new() };
+            let reading = if ok { self.collect() } else { Reading::default() };
             TessBaseAPIClear(self.api);
-            if ok { Ok(lines) } else { Err(EngineError::Read) }
+            if ok { Ok(reading) } else { Err(EngineError::Read) }
         }
     }
 
-    unsafe fn collect(&mut self) -> Vec<Line> {
+    unsafe fn collect(&mut self) -> Reading {
         let mut lines: Vec<Line> = Vec::new();
+        let mut doubtful: Vec<Rect> = Vec::new();
+        let mut text_width = 0;
         unsafe {
             let it = TessBaseAPIGetIterator(self.api);
             if it.is_null() {
-                return lines;
+                return Reading::default();
             }
             let page = TessResultIteratorGetPageIterator(it);
             let mut keep = false;
             let mut new_word = false;
+            let mut words = Vec::new();
             loop {
                 if TessPageIteratorIsAtBeginningOf(page, LEVEL_LINE) != 0 {
                     lines.push(Line::default());
+                    doubtful_runs(&mut words, &mut doubtful);
                 }
                 if TessPageIteratorIsAtBeginningOf(page, LEVEL_WORD) != 0 {
-                    keep = TessResultIteratorConfidence(it, LEVEL_WORD) >= MIN_CONFIDENCE;
+                    let confidence = TessResultIteratorConfidence(it, LEVEL_WORD);
+                    keep = confidence >= MIN_CONFIDENCE;
+                    if let Some(rect) = bounding_box(page, LEVEL_WORD) {
+                        text_width += rect.w;
+                        words.push(Word { rect, sure: confidence >= SURE_CONFIDENCE });
+                    }
                     new_word = true;
                 }
                 if keep
                     && let Some(line) = lines.last_mut()
-                    && let Some(rect) = bounding_box(page)
+                    && let Some(rect) = bounding_box(page, LEVEL_SYMBOL)
                 {
                     let raw = TessResultIteratorGetUTF8Text(it, LEVEL_SYMBOL);
                     if !raw.is_null() {
@@ -175,17 +195,38 @@ impl Engine {
                     break;
                 }
             }
+            doubtful_runs(&mut words, &mut doubtful);
             TessResultIteratorDelete(it);
         }
         lines.retain(|l| !l.glyphs.is_empty());
-        lines
+        Reading { lines, doubtful, text_width }
     }
 }
 
-unsafe fn bounding_box(page: *const c_void) -> Option<Rect> {
+struct Word {
+    rect: Rect,
+    sure: bool,
+}
+
+fn doubtful_runs(words: &mut Vec<Word>, out: &mut Vec<Rect>) {
+    let close = |a: &Word, b: &Word| b.rect.x - a.rect.right() < 3 * a.rect.h.max(b.rect.h);
+    let cover = |run: &[Word]| run.iter().fold(Rect::default(), |r, w| r.union(&w.rect));
+    for part in words.chunk_by(close) {
+        let unsure = part.iter().filter(|w| !w.sure).count();
+        if unsure * 3 >= part.len() {
+            out.push(cover(part));
+        } else {
+            let runs = part.chunk_by(|a, b| a.sure == b.sure);
+            out.extend(runs.filter(|run| !run[0].sure).map(cover));
+        }
+    }
+    words.clear();
+}
+
+unsafe fn bounding_box(page: *const c_void, level: c_int) -> Option<Rect> {
     let (mut l, mut t, mut r, mut b) = (0, 0, 0, 0);
     let ok = unsafe {
-        TessPageIteratorBoundingBox(page, LEVEL_SYMBOL, &mut l, &mut t, &mut r, &mut b)
+        TessPageIteratorBoundingBox(page, level, &mut l, &mut t, &mut r, &mut b)
     };
     (ok != 0).then(|| Rect::new(l, t, r - l, b - t))
 }

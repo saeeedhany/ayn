@@ -1,5 +1,7 @@
+pub mod capture;
 pub mod matcher;
 pub mod reader;
+pub mod shm;
 pub mod tess;
 pub mod text;
 

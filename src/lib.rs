@@ -115,10 +115,8 @@ impl Drop for Frame {
     }
 }
 
-impl Line {
-    pub fn wipe(&mut self) {
-        for glyph in &mut self.glyphs {
-            zeroize::Zeroize::zeroize(&mut glyph.text);
-        }
+impl Drop for Glyph {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.text);
     }
 }

@@ -120,7 +120,8 @@ If target 3 is missed, report the numbers and decide together before adding comp
 2. If a tile fails, the others continue.
 3. If a language model is missing, Glint says which one in the box and uses the other.
 4. Only one copy runs at a time. A second launch exits quietly, since the open one already holds the keyboard.
-5. X11 releases the keyboard when the process ends, including after a crash.
+5. If a screen locker starts, Glint closes at once so the lock can take the keyboard. It also closes after two minutes without typing.
+6. X11 releases the keyboard when the process ends, including after a crash.
 
 ## Testing
 

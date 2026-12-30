@@ -1,3 +1,5 @@
+use zeroize::Zeroizing;
+
 use crate::{Line, Match, Rect};
 
 const NEAR_MIN: usize = 5;
@@ -5,7 +7,7 @@ const NEAR_MIN: usize = 5;
 fn push_normalized(text: &str, out: &mut Vec<char>) {
     for c in text.chars().flat_map(char::to_lowercase) {
         match c {
-            '\u{064B}'..='\u{0652}' | '\u{0670}' | '\u{0640}' | '\u{200E}' | '\u{200F}' => {}
+            '\u{064B}'..='\u{0655}' | '\u{0670}' | '\u{0640}' | '\u{200E}' | '\u{200F}' => {}
             'أ' | 'إ' | 'آ' | 'ٱ' => out.push('ا'),
             c if c.is_whitespace() => {
                 if out.last().is_some_and(|l| *l != ' ') {
@@ -40,10 +42,10 @@ fn within_one_edit(a: &[char], b: &[char]) -> bool {
 }
 
 fn search_line(line: &Line, query: &[char], out: &mut Vec<Match>) {
-    let mut chars = Vec::with_capacity(line.glyphs.len() * 2);
+    let mut chars = Zeroizing::new(Vec::with_capacity(line.glyphs.len() * 4));
     let mut owner = Vec::with_capacity(line.glyphs.len() * 2);
     for (i, glyph) in line.glyphs.iter().enumerate() {
-        if glyph.space_before && !chars.is_empty() {
+        if glyph.space_before && chars.last().is_some_and(|c| *c != ' ') {
             chars.push(' ');
         }
         push_normalized(&glyph.text, &mut chars);
@@ -91,7 +93,7 @@ fn search_line(line: &Line, query: &[char], out: &mut Vec<Match>) {
 }
 
 pub fn find(lines: &[Line], query: &str) -> Vec<Match> {
-    let query: Vec<char> = normalize(query).chars().collect();
+    let query: Zeroizing<Vec<char>> = Zeroizing::new(normalize(query).chars().collect());
     let mut out = Vec::new();
     if !query.is_empty() {
         for line in lines {
@@ -174,6 +176,8 @@ mod tests {
         assert_eq!(hit("أَحْمَد", "احمد").len(), 1);
         assert_eq!(hit("احمد", "أحمد").len(), 1);
         assert_eq!(hit("مـــرحبا", "مرحبا").len(), 1);
+        assert_eq!(hit("ا\u{0654}حمد", "أحمد").len(), 1);
+        assert_eq!(hit("كتاب ـ قمر", "كتاب قمر").len(), 1);
     }
 
     #[test]

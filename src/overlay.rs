@@ -26,6 +26,8 @@ use crate::text::TextRenderer;
 use crate::{Line, Rect};
 
 const GRAB_PATIENCE: Duration = Duration::from_millis(300);
+const HOLD_LIMIT: Duration = Duration::from_secs(5);
+const IDLE_LIMIT: Duration = Duration::from_secs(120);
 const FRAME_TIME: i32 = 8;
 const READ_POLL: i32 = 15;
 const LINGER: Duration = Duration::from_secs(2);
@@ -100,7 +102,8 @@ impl Keyboard {
         let code = xkb::Keycode::new(event.detail.into());
         let ctrl = event.state.contains(KeyButMask::CONTROL);
         let keymap = self.state.get_keymap();
-        let is_u = keymap.key_get_syms_by_level(code, 0, 0) == [xkb::Keysym::u];
+        let is_u = (0..keymap.num_layouts())
+            .any(|l| keymap.key_get_syms_by_level(code, l, 0) == [xkb::Keysym::u]);
         match self.state.key_get_one_sym(code) {
             xkb::Keysym::Escape => Key::Close,
             xkb::Keysym::BackSpace if ctrl => Key::Clear,
@@ -162,13 +165,18 @@ impl Window<'_> {
 
 fn grab_keyboard(conn: &XCBConnection, root: u32) -> Result<(), OverlayError> {
     let start = Instant::now();
+    let mut released = start;
     loop {
         let mode = GrabMode::ASYNC;
         let reply = conn.grab_keyboard(false, root, CURRENT_TIME, mode, mode)?.reply()?;
         if reply.status == GrabStatus::SUCCESS {
             return Ok(());
         }
-        if start.elapsed() > GRAB_PATIENCE {
+        let held = conn.query_keymap()?.reply()?.keys.iter().any(|k| *k != 0);
+        if held && start.elapsed() < HOLD_LIMIT {
+            released = Instant::now();
+        }
+        if released.elapsed() > GRAB_PATIENCE {
             return Err(OverlayError::KeyboardBusy);
         }
         thread::sleep(Duration::from_millis(5));
@@ -219,6 +227,9 @@ impl Session {
                 Ok(ReadEvent::MissingLanguage(lang)) => {
                     self.scene.set_notice(format!("Language data missing: {lang}"));
                 }
+                Ok(ReadEvent::Failed) => {
+                    self.scene.set_notice("Part of the screen could not be read".into());
+                }
                 Ok(ReadEvent::Done) | Err(TryRecvError::Disconnected) => break false,
                 Err(TryRecvError::Empty) => break true,
             }
@@ -236,7 +247,6 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.query.zeroize();
-        self.lines.iter_mut().for_each(Line::wipe);
     }
 }
 
@@ -281,6 +291,8 @@ pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
         b"glint\0glint\0",
     )?;
     conn.set_selection_owner(id, lock, CURRENT_TIME)?;
+    let watch = ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY);
+    conn.change_window_attributes(root, &watch)?;
     grab_keyboard(&conn, root)?;
     let mut keyboard = Keyboard::new(&conn)?;
     let pointer = conn.query_pointer(root)?.reply()?;
@@ -294,7 +306,7 @@ pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
     let mut session = Session {
         scene: Scene::new(frame.clone(), Instant::now()),
         lines: Vec::new(),
-        query: String::new(),
+        query: String::with_capacity(4096),
     };
     conn.map_window(id)?;
     let areas = session.scene.draw(Instant::now());
@@ -307,10 +319,19 @@ pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
     let mut reading = true;
     let mut fonts = Some(fonts);
     let mut open = true;
+    let mut touched = Instant::now();
+    let mut waiting = None;
     while open {
-        while let Some(event) = conn.poll_for_event()? {
+        while let Some(event) = waiting.take().map_or_else(|| conn.poll_for_event(), |e| Ok(Some(e)))? {
             match event {
-                Event::KeyPress(e) => open &= session.key(keyboard.press(&e)),
+                Event::KeyPress(e) => {
+                    touched = Instant::now();
+                    open &= session.key(keyboard.press(&e));
+                }
+                Event::CreateNotify(e) => {
+                    let covers = e.width >= width && e.height >= height;
+                    open &= !(e.override_redirect && covers && e.window != id);
+                }
                 Event::ButtonPress(_) => open = false,
                 Event::Expose(_) => {
                     window.present(&session.scene, &[Rect::new(0, 0, width.into(), height.into())])?
@@ -334,10 +355,14 @@ pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
             let timeout = match (session.scene.is_animating(now), reading || fonts.is_some()) {
                 (true, _) => FRAME_TIME,
                 (_, true) => READ_POLL,
-                _ => -1,
+                _ => IDLE_LIMIT.saturating_sub(touched.elapsed()).as_millis() as i32 + 1,
             };
             conn.flush()?;
-            wait(&conn, timeout);
+            waiting = conn.poll_for_event()?;
+            if waiting.is_none() {
+                wait(&conn, timeout);
+            }
+            open = touched.elapsed() < IDLE_LIMIT;
         }
     }
 
@@ -349,13 +374,6 @@ pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
     drop(session);
     drop(window);
     let deadline = Instant::now() + LINGER;
-    while events.recv_deadline(deadline).is_ok_and(|event| match event {
-        ReadEvent::Lines(mut lines) => {
-            lines.iter_mut().for_each(Line::wipe);
-            true
-        }
-        ReadEvent::Done => false,
-        _ => true,
-    }) {}
+    while events.recv_deadline(deadline).is_ok_and(|e| !matches!(e, ReadEvent::Done)) {}
     Ok(())
 }

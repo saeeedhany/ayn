@@ -1,5 +1,3 @@
-use std::process::ExitCode;
-
 use glint::overlay::run;
 use glint::reader::ReaderConfig;
 
@@ -11,13 +9,11 @@ fn keep_memory_private() {
     }
 }
 
-fn main() -> ExitCode {
+fn main() {
     keep_memory_private();
-    match run(ReaderConfig::default()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("glint: {error}");
-            ExitCode::FAILURE
-        }
+    let result = run(ReaderConfig::default());
+    if let Err(error) = &result {
+        eprintln!("glint: {error}");
     }
+    unsafe { libc::_exit(result.is_err().into()) }
 }

@@ -1,7 +1,7 @@
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_uchar, c_void};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::{Glyph, Line, Rect};
 
@@ -12,6 +12,12 @@ const LEVEL_WORD: c_int = 3;
 const LEVEL_SYMBOL: c_int = 4;
 const MIN_CONFIDENCE: f32 = 40.0;
 const SURE_CONFIDENCE: f32 = 80.0;
+
+type CancelFunc = extern "C" fn(*mut c_void, c_int) -> bool;
+
+extern "C" fn should_stop(stop: *mut c_void, _words: c_int) -> bool {
+    unsafe { &*(stop as *const AtomicBool) }.load(Ordering::Relaxed)
+}
 
 unsafe extern "C" {
     fn TessBaseAPICreate() -> *mut c_void;
@@ -54,6 +60,10 @@ unsafe extern "C" {
         right: *mut c_int,
         bottom: *mut c_int,
     ) -> c_int;
+    fn TessMonitorCreate() -> *mut c_void;
+    fn TessMonitorDelete(monitor: *mut c_void);
+    fn TessMonitorSetCancelFunc(monitor: *mut c_void, cancel: CancelFunc);
+    fn TessMonitorSetCancelThis(monitor: *mut c_void, this: *mut c_void);
     fn TessDeleteText(text: *mut c_char);
     fn omp_set_num_threads(count: c_int);
 }
@@ -131,14 +141,24 @@ impl Engine {
         }
     }
 
-    pub fn read(&mut self, gray: &[u8], w: u32, h: u32) -> Result<Reading, EngineError> {
+    pub fn read(
+        &mut self,
+        gray: &[u8],
+        w: u32,
+        h: u32,
+        stop: &AtomicBool,
+    ) -> Result<Reading, EngineError> {
         if w == 0 || h == 0 || gray.len() != w as usize * h as usize {
             return Err(EngineError::BadImage);
         }
         unsafe {
             TessBaseAPISetImage(self.api, gray.as_ptr(), w as i32, h as i32, 1, w as i32);
             TessBaseAPISetSourceResolution(self.api, 150);
-            let ok = TessBaseAPIRecognize(self.api, ptr::null_mut()) == 0;
+            let monitor = TessMonitorCreate();
+            TessMonitorSetCancelFunc(monitor, should_stop);
+            TessMonitorSetCancelThis(monitor, stop as *const AtomicBool as *mut c_void);
+            let ok = TessBaseAPIRecognize(self.api, monitor) == 0;
+            TessMonitorDelete(monitor);
             let reading = if ok { self.collect() } else { Reading::default() };
             TessBaseAPIClear(self.api);
             if ok { Ok(reading) } else { Err(EngineError::Read) }

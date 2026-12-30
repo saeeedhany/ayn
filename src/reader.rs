@@ -44,6 +44,7 @@ impl Default for ReaderConfig {
 #[derive(Debug)]
 pub enum ReadEvent {
     MissingLanguage(String),
+    Failed,
     Lines(Vec<Line>),
     Progress { done: usize, total: usize },
     Done,
@@ -148,9 +149,18 @@ fn to_screen(r: Rect, area: Rect, scale: f32) -> Rect {
     )
 }
 
-fn read_area(engine: &mut Engine, frame: &Frame, area: Rect, scale: f32) -> Reading {
-    let (pixels, w, h) = gray(frame, area, scale);
-    let mut reading = engine.read(&pixels, w, h).unwrap_or_default();
+fn read_area(
+    engine: &mut Engine,
+    shared: &Shared,
+    area: Rect,
+    scale: f32,
+    out: &Sender<ReadEvent>,
+) -> Reading {
+    let (pixels, w, h) = gray(shared.frame, area, scale);
+    let mut reading = engine.read(&pixels, w, h, shared.stop).unwrap_or_else(|_| {
+        let _ = out.send(ReadEvent::Failed);
+        Reading::default()
+    });
     for line in &mut reading.lines {
         line.rect = to_screen(line.rect, area, scale);
         for glyph in &mut line.glyphs {
@@ -200,9 +210,18 @@ struct Shared<'a> {
 }
 
 fn work(shared: &Shared, out: &Sender<ReadEvent>) {
-    let Ok(mut engine) = Engine::new(shared.dir, &shared.langs[0]) else {
+    let start = |lang: &String| {
+        let engine = Engine::new(shared.dir, lang).ok();
+        if engine.is_none() {
+            let _ = out.send(ReadEvent::Failed);
+        }
+        engine
+    };
+    let mut langs = shared.langs.iter();
+    let Some(mut engine) = langs.find_map(start) else {
         return;
     };
+    let mut other = langs.next();
     let mut second: Option<Engine> = None;
     let stopped = || shared.stop.load(Ordering::Relaxed);
     let send = |lines: Vec<Line>| {
@@ -215,21 +234,22 @@ fn work(shared: &Shared, out: &Sender<ReadEvent>) {
             break;
         };
         if !is_flat(shared.frame, job.area) {
-            let mut reading = read_area(&mut engine, shared.frame, job.area, job.scale);
+            let mut reading = read_area(&mut engine, shared, job.area, job.scale, out);
             reading.lines.retain(|l| owns(job, &l.rect));
             send(reading.lines);
             for area in second_pass(job, &reading.doubtful, reading.text_width) {
-                let Some(lang) = shared.langs.get(1).filter(|_| !stopped()) else {
+                if stopped() {
                     break;
-                };
+                }
                 if second.is_none() {
-                    second = Engine::new(shared.dir, lang).ok();
+                    second = other.take().and_then(start);
                 }
                 let Some(engine) = &mut second else {
                     break;
                 };
                 let area = area.intersect(&job.area);
-                let mut lines = read_area(engine, shared.frame, area, job.scale.min(SECOND_SCALE)).lines;
+                let scale = job.scale.min(SECOND_SCALE);
+                let mut lines = read_area(engine, shared, area, scale, out).lines;
                 lines.retain(|l| is_arabic(l) && owns(job, &l.rect));
                 send(lines);
             }

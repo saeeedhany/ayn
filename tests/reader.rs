@@ -84,9 +84,10 @@ fn missing_arabic_still_reads_english() {
 fn engine_reports_problems_and_recovers() {
     let missing = Engine::new(None, "zzz").err();
     assert_eq!(missing, Some(EngineError::MissingLanguage("zzz".into())));
+    let stop = AtomicBool::new(false);
     let mut engine = Engine::new(None, "eng").unwrap();
-    assert_eq!(engine.read(&[], 0, 0).err(), Some(EngineError::BadImage));
-    assert!(engine.read(&vec![255; 90_000], 300, 300).unwrap().lines.is_empty());
+    assert_eq!(engine.read(&[], 0, 0, &stop).err(), Some(EngineError::BadImage));
+    assert!(engine.read(&vec![255; 90_000], 300, 300, &stop).unwrap().lines.is_empty());
 }
 
 #[test]
@@ -110,4 +111,31 @@ fn dense_arabic_boxes_match_their_rows() {
         let row = found.iter().any(|m| (m.rect.y + m.rect.h / 2 - (y + 12)).abs() <= 6);
         assert!(row, "row {y}");
     }
+}
+
+#[test]
+fn broken_language_file_is_reported() {
+    let dir = std::env::temp_dir().join(format!("glint-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("eng.traineddata"), b"junk").unwrap();
+    let cfg = ReaderConfig { data_dir: Some(dir.clone()), langs: vec!["eng".into()], ..small() };
+    let frame = Arc::new(screen(&[("harbor", 18.0, 200, 500)], false));
+    let events = read_all(frame, 0, cfg, Arc::new(AtomicBool::new(false)));
+    let failed = events.into_iter().any(|e| matches!(e, ReadEvent::Failed));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(failed);
+}
+
+#[test]
+fn stopping_a_dense_read_is_quick() {
+    let items: Vec<_> = (0..50)
+        .flat_map(|i| [("مدرسة طريق مدينة صديق", 15.0, 40, i * 21), ("window harbor", 13.0, 900, i * 21)])
+        .collect();
+    let stop = Arc::new(AtomicBool::new(false));
+    let events = read_all(Arc::new(screen(&items, false)), 0, small(), stop.clone());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let start = std::time::Instant::now();
+    events.into_iter().for_each(drop);
+    assert!(start.elapsed().as_millis() < 1000, "{:?}", start.elapsed());
 }

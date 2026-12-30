@@ -16,6 +16,12 @@ pub struct Raster {
     pub alpha: Vec<u8>,
 }
 
+impl Drop for Raster {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.alpha);
+    }
+}
+
 pub struct TextRenderer {
     fonts: FontSystem,
     cache: SwashCache,

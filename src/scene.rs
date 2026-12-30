@@ -21,6 +21,7 @@ const BOX_H: i32 = 56;
 const BOX_MARGIN: i32 = 56;
 const PAD: i32 = 20;
 const FONT: f32 = 20.0;
+const NOTICE_ROOM: i32 = 24;
 
 struct Highlight {
     rect: Rect,
@@ -35,7 +36,8 @@ pub struct Scene {
     dimmed: bool,
     highlights: Vec<Highlight>,
     query: String,
-    notice: Option<String>,
+    notices: Vec<String>,
+    notice: Option<Raster>,
     at_top: bool,
     shake: Option<Instant>,
     progress: f32,
@@ -92,6 +94,7 @@ impl Scene {
             dimmed: false,
             highlights: Vec::new(),
             query: String::new(),
+            notices: Vec::new(),
             notice: None,
             at_top: false,
             shake: None,
@@ -118,7 +121,12 @@ impl Scene {
     }
 
     fn touch_box(&mut self) {
-        self.damage.push(self.box_rect().grow(GLOW));
+        self.damage.push(self.box_area());
+    }
+
+    fn box_area(&self) -> Rect {
+        let area = self.box_rect().grow(GLOW);
+        Rect::new(area.x, area.y, area.w, area.h + NOTICE_ROOM)
     }
 
     pub fn set_text_renderer(&mut self, text: TextRenderer) {
@@ -133,8 +141,10 @@ impl Scene {
     }
 
     pub fn set_notice(&mut self, notice: String) {
-        self.notice = Some(notice);
-        self.refresh_labels();
+        if !self.notices.contains(&notice) {
+            self.notices.push(notice);
+            self.refresh_labels();
+        }
     }
 
     pub fn set_progress(&mut self, done: usize, total: usize) {
@@ -194,7 +204,7 @@ impl Scene {
 
     fn shake_if_empty(&mut self, now: Instant) {
         let empty = !self.query.trim().is_empty() && self.highlights.is_empty();
-        if self.finished.is_some() && empty {
+        if self.finished.is_some() && self.notices.is_empty() && empty {
             self.shake = Some(now);
         }
     }
@@ -204,14 +214,13 @@ impl Scene {
         let Some(text) = &mut self.text else {
             return;
         };
-        let label = match (&self.query, &self.notice) {
-            (q, _) if !q.is_empty() => q,
-            (_, Some(notice)) => notice,
-            _ => "Find on screen",
-        };
+        let label = if self.query.is_empty() { "Find on screen" } else { &self.query };
+        self.notice = (!self.notices.is_empty())
+            .then(|| text.raster(&self.notices.join(". "), FONT * 0.7));
         self.label = Some(text.raster(label, FONT));
         let blank = self.query.trim().is_empty();
-        let waiting = self.finished.is_none() && self.highlights.is_empty();
+        let unsure = self.finished.is_none() || !self.notices.is_empty();
+        let waiting = unsure && self.highlights.is_empty();
         self.count = (!blank && !waiting)
             .then(|| text.raster(&self.highlights.len().to_string(), FONT * 0.8));
     }
@@ -305,7 +314,7 @@ impl Scene {
             let shape = h.rect.grow(3 + ((1.0 - t) * 6.0) as i32);
             self.paint_highlight(&frame, clip, shape, t, strength);
         }
-        if !self.box_rect().grow(GLOW).intersect(&area).is_empty() {
+        if !self.box_area().intersect(&area).is_empty() {
             self.paint_box(area, now);
         }
     }
@@ -356,6 +365,12 @@ impl Scene {
                     mix(d, ACCENT, fade * shown);
                 }
             }
+        }
+        if let Some(notice) = &self.notice {
+            let x = panel.x + (panel.w - notice.width) / 2;
+            let y = panel.bottom() + 8;
+            let clip = area.intersect(&self.box_area());
+            self.canvas.blend_clipped(notice, x, y, TEXT, shown, &clip);
         }
         let inner = Rect::new(panel.x + PAD, panel.y, panel.w - 2 * PAD, panel.h);
         let mut room = inner;
@@ -515,6 +530,18 @@ mod tests {
         assert!(s.count.is_some());
         s.set_query("");
         assert!(s.count.is_none());
+    }
+
+    #[test]
+    fn a_problem_is_shown_instead_of_zero() {
+        let (mut s, t) = scene();
+        s.set_notice("Part of the screen could not be read".into());
+        s.set_notice("Part of the screen could not be read".into());
+        s.set_query("ab");
+        s.set_matches(&[], t);
+        s.finish(t);
+        assert_eq!(s.notices.len(), 1);
+        assert!(s.notice.is_some() && s.count.is_none() && s.shake.is_none());
     }
 
     #[test]

@@ -37,7 +37,8 @@ The install script downloads one English language file and checks it against a f
 
 1. Only what is visible can be found.
 2. Very small, stylized or low contrast text can be misread.
-3. The screen is frozen while Glint is open.
+3. The screen is frozen while Glint is open. It closes by itself after two minutes without typing, or when a screen locker starts.
+4. A few isolated Arabic phrases are not recognized by Tesseract.
 
 ## Development
 

@@ -247,3 +247,38 @@ fn memory_is_private() {
     desk.keys(&["key", "Escape"]);
     ends(child);
 }
+
+#[test]
+fn a_screen_locker_takes_over() {
+    let desk = Desk::new(&words(), "us");
+    let child = desk.launch();
+    let id = desk.conn.generate_id().unwrap();
+    let look = CreateWindowAux::new().override_redirect(1);
+    let (depth, class) = (COPY_DEPTH_FROM_PARENT as u8, WindowClass::INPUT_OUTPUT);
+    let root = &desk.root;
+    desk.conn
+        .create_window(depth, id, root.root, 0, 0, 1920, 1080, 0, class, root.root_visual, &look)
+        .unwrap();
+    desk.conn.sync().unwrap();
+    let start = Instant::now();
+    wait_for(|| desk.keyboard_is_free().then_some(()));
+    assert!(start.elapsed() < Duration::from_millis(300), "{:?}", start.elapsed());
+    assert!(ends(child).success());
+}
+
+#[test]
+fn waits_while_the_hotkey_is_held() {
+    let desk = Desk::new(&words(), "us");
+    desk.raw_key(2, 41);
+    let mode = GrabMode::ASYNC;
+    let grab = desk.conn.grab_keyboard(false, desk.root.root, CURRENT_TIME, mode, mode);
+    grab.unwrap().reply().unwrap();
+    let child = desk.command(env!("CARGO_BIN_EXE_glint")).spawn().unwrap();
+    sleep(Duration::from_millis(900));
+    desk.raw_key(3, 41);
+    desk.conn.ungrab_keyboard(CURRENT_TIME).unwrap();
+    desk.conn.sync().unwrap();
+    wait_for(|| (desk.pixel(5, 5)[0] < 130).then_some(()));
+    desk.keys(&["key", "Escape"]);
+    assert!(ends(child).success());
+}

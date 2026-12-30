@@ -119,6 +119,6 @@ All coordinates are screen pixels.
 ## Task 7: install and real use
 
 1. Release build with link time optimization and stripped symbols. Install to `~/.local/bin/glint`.
-2. Back up the sxhkd config, append the `super + f` entry, and reload sxhkd with SIGUSR1.
+2. Back up the sxhkd config, append the `super + shift + f` entry, and reload sxhkd with SIGUSR1.
 3. Check on the real screen: hotkey opens it, picom adds no unwanted shadow or fade, all four targets measured. If picom interferes, propose an exclusion rule before touching its config.
 4. Write a short `README.md`: what it does, keys, build steps, limits.

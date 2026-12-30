@@ -132,7 +132,7 @@ If target 3 is missed, report the numbers and decide together before adding comp
 
 ## Setup
 
-One entry in the sxhkd config. The proposed hotkey is Super+F, which is free in the current sxhkd config and in the dwm config that was found. The existing config is backed up before the change.
+One entry in the sxhkd config. The hotkey is Super+Shift+F, because Super+F is the floating layout in dwm. The existing config is backed up before the change.
 
 ## Left to the builder
 

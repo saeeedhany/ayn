@@ -23,7 +23,7 @@ You need Rust, curl, Tesseract with English and Arabic data, and libxkbcommon.
 Then bind a key. For sxhkd:
 
 ```
-super + f
+super + shift + f
     ~/.local/bin/glint
 ```
 

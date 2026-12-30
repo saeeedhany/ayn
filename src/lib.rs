@@ -1,6 +1,8 @@
 pub mod capture;
 pub mod matcher;
+pub mod overlay;
 pub mod reader;
+pub mod scene;
 pub mod shm;
 pub mod tess;
 pub mod text;
@@ -104,5 +106,19 @@ impl Frame {
 
     pub fn bounds(&self) -> Rect {
         Rect::new(0, 0, self.width as i32, self.height as i32)
+    }
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.bgrx);
+    }
+}
+
+impl Line {
+    pub fn wipe(&mut self) {
+        for glyph in &mut self.glyphs {
+            zeroize::Zeroize::zeroize(&mut glyph.text);
+        }
     }
 }

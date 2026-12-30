@@ -1,0 +1,249 @@
+mod common;
+
+use std::fs;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use common::screen;
+use glint::Frame;
+use glint::capture::capture;
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::*;
+use x11rb::protocol::xtest::ConnectionExt as _;
+use x11rb::wrapper::ConnectionExt as _;
+use x11rb::xcb_ffi::XCBConnection;
+use x11rb::{COPY_DEPTH_FROM_PARENT, CURRENT_TIME};
+
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+struct Desk {
+    server: Child,
+    name: String,
+    conn: XCBConnection,
+    root: Screen,
+}
+
+impl Desk {
+    fn new(shown: &Frame, layout: &str) -> Self {
+        let number = 150 + std::process::id() % 400 * 10 + NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!(":{number}");
+        let server = Command::new("Xvfb")
+            .args([&name, "-screen", "0", "1920x1080x24", "-nolisten", "tcp"])
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let display = std::ffi::CString::new(name.clone()).unwrap();
+        let conn = wait_for(|| XCBConnection::connect(Some(&display)).ok()).0;
+        let root = conn.setup().roots[0].clone();
+        let id = conn.generate_id().unwrap();
+        conn.create_window(
+            COPY_DEPTH_FROM_PARENT as u8,
+            id,
+            root.root,
+            0,
+            0,
+            1920,
+            1080,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            root.root_visual,
+            &CreateWindowAux::new().override_redirect(1),
+        )
+        .unwrap();
+        let picture = conn.generate_id().unwrap();
+        conn.create_pixmap(24, picture, root.root, 1920, 1080).unwrap();
+        let gc = conn.generate_id().unwrap();
+        conn.create_gc(gc, id, &CreateGCAux::new()).unwrap();
+        for (i, rows) in shown.bgrx.chunks(1920 * 4 * 30).enumerate() {
+            let format = ImageFormat::Z_PIXMAP;
+            let y = i as i16 * 30;
+            conn.put_image(format, picture, gc, 1920, 30, 0, y, 0, 24, rows).unwrap();
+        }
+        let look = ChangeWindowAttributesAux::new().background_pixmap(picture);
+        conn.change_window_attributes(id, &look).unwrap();
+        conn.map_window(id).unwrap();
+        conn.sync().unwrap();
+        let desk = Self { server, name, conn, root };
+        let map = ["-layout", layout, "-option", "", "-option", "grp:alt_shift_toggle"];
+        assert!(desk.command("setxkbmap").args(map).status().unwrap().success());
+        desk
+    }
+
+    fn command(&self, program: &str) -> Command {
+        let mut command = Command::new(program);
+        command.env("DISPLAY", &self.name).stderr(Stdio::null());
+        command
+    }
+
+    fn keys(&self, args: &[&str]) {
+        assert!(self.command("xdotool").args(args).status().unwrap().success());
+    }
+
+    fn raw_key(&self, kind: u8, code: u8) {
+        self.conn.xtest_fake_input(kind, code, 0, self.root.root, 0, 0, 0).unwrap();
+        self.conn.sync().unwrap();
+    }
+
+    fn launch(&self) -> Child {
+        let child = self.command(env!("CARGO_BIN_EXE_glint")).spawn().unwrap();
+        wait_for(|| (self.pixel(5, 5)[0] < 130).then_some(()));
+        child
+    }
+
+    fn pixel(&self, x: usize, y: usize) -> [u8; 3] {
+        let shot = capture(&self.conn, &self.root).unwrap();
+        let i = (y * 1920 + x) * 4;
+        shot.bgrx[i..i + 3].try_into().unwrap()
+    }
+
+    fn keyboard_is_free(&self) -> bool {
+        let mode = GrabMode::ASYNC;
+        let grab = self.conn.grab_keyboard(false, self.root.root, CURRENT_TIME, mode, mode);
+        let free = grab.unwrap().reply().unwrap().status == GrabStatus::SUCCESS;
+        if free {
+            self.conn.ungrab_keyboard(CURRENT_TIME).unwrap();
+            self.conn.sync().unwrap();
+        }
+        free
+    }
+
+    fn is_lit(&self, (x, y): (usize, usize)) -> bool {
+        let shot = capture(&self.conn, &self.root).unwrap();
+        (y..y + 24).any(|y| {
+            let start = (y * 1920 + x) * 4;
+            shot.bgrx[start..start + 50 * 4].chunks(4).any(|p| p[..3] == [255; 3])
+        })
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = self.server.kill();
+        let _ = self.server.wait();
+    }
+}
+
+fn wait_for<T>(mut check: impl FnMut() -> Option<T>) -> T {
+    let start = Instant::now();
+    loop {
+        if let Some(value) = check() {
+            return value;
+        }
+        assert!(start.elapsed() < Duration::from_secs(8), "timed out");
+        sleep(Duration::from_millis(10));
+    }
+}
+
+fn ends(mut child: Child) -> ExitStatus {
+    wait_for(|| child.try_wait().unwrap())
+}
+
+fn words() -> Frame {
+    screen(&[("harbor", 18.0, 300, 500), ("window", 18.0, 900, 700)], false)
+}
+
+const HARBOR: (usize, usize) = (300, 500);
+const WINDOW: (usize, usize) = (900, 700);
+
+#[test]
+fn typing_highlights_and_editing_updates() {
+    let desk = Desk::new(&words(), "us");
+    let child = desk.launch();
+    desk.keys(&["type", "HARBOR"]);
+    wait_for(|| desk.is_lit(HARBOR).then_some(()));
+    assert!(!desk.is_lit(WINDOW));
+    desk.keys(&["key", "ctrl+u"]);
+    wait_for(|| (!desk.is_lit(HARBOR)).then_some(()));
+    desk.keys(&["type", "windowx"]);
+    desk.keys(&["key", "BackSpace"]);
+    wait_for(|| desk.is_lit(WINDOW).then_some(()));
+    desk.keys(&["key", "Escape"]);
+    assert!(ends(child).success());
+    assert!(desk.keyboard_is_free());
+}
+
+#[test]
+fn click_closes() {
+    let desk = Desk::new(&words(), "us");
+    let child = desk.launch();
+    desk.keys(&["click", "1"]);
+    assert!(ends(child).success());
+}
+
+#[test]
+fn switching_layout_types_arabic() {
+    let frame = screen(&[("مرحبا", 24.0, 300, 500)], false);
+    let desk = Desk::new(&frame, "us,ara");
+    let child = desk.launch();
+    let (alt, shift) = (64, 50);
+    for (kind, code) in [(2, alt), (2, shift), (3, shift), (3, alt)] {
+        desk.raw_key(kind, code);
+    }
+    for code in [46, 55, 33, 41, 43] {
+        desk.raw_key(2, code);
+        desk.raw_key(3, code);
+    }
+    wait_for(|| desk.is_lit((300, 505)).then_some(()));
+    desk.keys(&["key", "Escape"]);
+    ends(child);
+}
+
+#[test]
+fn exits_when_keyboard_is_held() {
+    let desk = Desk::new(&words(), "us");
+    let mode = GrabMode::ASYNC;
+    let grab = desk.conn.grab_keyboard(false, desk.root.root, CURRENT_TIME, mode, mode);
+    grab.unwrap().reply().unwrap();
+    let child = desk.command(env!("CARGO_BIN_EXE_glint")).spawn().unwrap();
+    assert!(!ends(child).success());
+    assert_eq!(desk.pixel(5, 5), [255; 3]);
+}
+
+#[test]
+fn second_launch_exits() {
+    let desk = Desk::new(&words(), "us");
+    let first = desk.launch();
+    let second = desk.command(env!("CARGO_BIN_EXE_glint")).spawn().unwrap();
+    assert!(!ends(second).success());
+    desk.keys(&["key", "Escape"]);
+    assert!(ends(first).success());
+}
+
+#[test]
+fn closes_during_reading() {
+    let items: Vec<_> = (0..50).map(|i| ("window harbor garden silver", 13.0, 40, i * 21)).collect();
+    let desk = Desk::new(&screen(&items, false), "us");
+    let child = desk.launch();
+    desk.keys(&["key", "Escape"]);
+    let start = Instant::now();
+    wait_for(|| (desk.pixel(5, 5) == [255; 3] && desk.keyboard_is_free()).then_some(()));
+    assert!(start.elapsed() < Duration::from_millis(100), "{:?}", start.elapsed());
+    assert!(ends(child).success());
+}
+
+#[test]
+fn killed_process_frees_keyboard() {
+    let desk = Desk::new(&words(), "us");
+    let mut child = desk.launch();
+    assert!(!desk.keyboard_is_free());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    wait_for(|| desk.keyboard_is_free().then_some(()));
+}
+
+#[test]
+fn memory_is_private() {
+    use std::os::unix::fs::MetadataExt;
+    let desk = Desk::new(&words(), "us");
+    let child = desk.launch();
+    let proc = format!("/proc/{}", child.id());
+    assert_eq!(fs::metadata(format!("{proc}/mem")).unwrap().uid(), 0);
+    let limits = fs::read_to_string(format!("{proc}/limits")).unwrap();
+    let core = limits.lines().find(|l| l.contains("core file")).unwrap();
+    let core: Vec<_> = core.split_whitespace().collect();
+    assert_eq!(core[4..6], ["0", "0"]);
+    desk.keys(&["key", "Escape"]);
+    ends(child);
+}

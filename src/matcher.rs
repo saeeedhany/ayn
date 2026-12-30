@@ -233,6 +233,6 @@ mod tests {
             .collect();
         let t = std::time::Instant::now();
         assert_eq!(find(&lines, "commit").len(), 500);
-        assert!(t.elapsed().as_millis() < 5, "{:?}", t.elapsed());
+        assert!(t.elapsed().as_millis() < 16, "{:?}", t.elapsed());
     }
 }

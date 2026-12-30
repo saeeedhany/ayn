@@ -12,6 +12,9 @@ x11rb = { version = "0.14", features = ["allow-unsafe-code", "shm", "xkb"] }
 xkbcommon = { version = "0.9", default-features = false, features = ["x11"] }
 zeroize = "1.9"
 
+[dev-dependencies]
+x11rb = { version = "0.14", features = ["xtest"] }
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

@@ -3,7 +3,7 @@ use cosmic_text::{
 };
 use std::path::Path;
 
-use crate::Frame;
+use crate::{Frame, Rect};
 
 const FONTS: [&str; 2] = [
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",
@@ -71,16 +71,30 @@ impl TextRenderer {
 
 impl Frame {
     pub fn blend(&mut self, raster: &Raster, x: i32, y: i32, rgb: [u8; 3], opacity: f32) {
+        let clip = self.bounds();
+        self.blend_clipped(raster, x, y, rgb, opacity, &clip);
+    }
+
+    pub fn blend_clipped(
+        &mut self,
+        raster: &Raster,
+        x: i32,
+        y: i32,
+        rgb: [u8; 3],
+        opacity: f32,
+        clip: &Rect,
+    ) {
+        let clip = clip.intersect(&self.bounds());
         let bgr = [rgb[2], rgb[1], rgb[0]];
         for ry in 0..raster.height {
             let py = y + ry;
-            if py < 0 || py >= self.height as i32 {
+            if py < clip.y || py >= clip.bottom() {
                 continue;
             }
             for rx in 0..raster.width {
                 let px = x + rx;
                 let a = raster.alpha[(ry * raster.width + rx) as usize];
-                if a == 0 || px < 0 || px >= self.width as i32 {
+                if a == 0 || px < clip.x || px >= clip.right() {
                     continue;
                 }
                 let a = a as f32 / 255.0 * opacity;

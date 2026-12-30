@@ -1,0 +1,37 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 20
+    steps:
+      - name: Install what the build and tests need
+        run: >
+          pacman -Syu --noconfirm --needed base-devel git rust tesseract
+          tesseract-data-eng tesseract-data-ara fontconfig libxcb
+          libxkbcommon-x11 noto-fonts noto-fonts-cjk xorg-server-xvfb
+          xorg-xrandr xorg-setxkbmap xorg-xkbcomp xdotool
+      - uses: actions/checkout@v7
+      - name: Install
+        run: ./install.sh
+      - name: Unit tests
+        run: cargo test --locked --lib
+      - name: Reading and desktop tests
+        run: cargo test --locked --no-fail-fast --test reader --test quiet --test overlay -- --test-threads 2
+      - name: Package file
+        run: |
+          useradd builder
+          cp -r packaging/arch /tmp/package
+          chown -R builder /tmp/package
+          cd /tmp/package
+          su builder -c "makepkg --printsrcinfo"
+          su builder -c "makepkg --nobuild --nodeps"

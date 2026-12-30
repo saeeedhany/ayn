@@ -59,6 +59,8 @@ fn search_line(line: &Line, query: &[char], out: &mut Vec<Match>) {
             .filter(|i| chars[*i] != ' ')
             .fold(Rect::default(), |r, i| r.union(&line.glyphs[owner[i]].rect));
         taken[start..start + len].fill(true);
+        let tall = Rect::new(rect.x, line.rect.y, rect.w, line.rect.h).union(&rect);
+        let rect = if tall.h <= 2 * rect.h { tall } else { rect };
         out.push(Match { rect, near });
     };
 
@@ -218,6 +220,17 @@ mod tests {
     }
 
     #[test]
+    fn marks_share_the_height_of_their_line() {
+        let mut l = line("on it");
+        for g in &mut l.glyphs[..2] {
+            g.rect = Rect::new(g.rect.x, 6, 10, 12);
+        }
+        assert_eq!(find(&[l.clone()], "on"), vec![exact(0, 20)]);
+        l.rect = Rect::new(0, -40, 50, 60);
+        assert_eq!(find(&[l], "on")[0].rect.h, 12);
+    }
+
+    #[test]
     fn blank_query() {
         assert!(hit("a b c", "").is_empty());
         assert!(hit("a b c", "   ").is_empty());
@@ -232,6 +245,7 @@ mod tests {
                 for g in &mut l.glyphs {
                     g.rect.y = row * 20;
                 }
+                l.rect.y = row * 20;
                 l
             })
             .collect();

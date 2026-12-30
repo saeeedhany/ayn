@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use glint::capture::capture;
 use glint::matcher::find;
 use glint::reader::{ReadEvent, ReaderConfig, read_all};
+use glint::config::FontSpec;
 use glint::text::TextRenderer;
 use glint::{Frame, Line, Rect};
 use x11rb::connection::Connection;
@@ -73,7 +74,7 @@ fn found(lines: &[Line], placed: &Placed) -> usize {
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
-    let mut cfg = ReaderConfig::default();
+    let mut cfg = ReaderConfig { langs: vec!["eng".into(), "ara".into()], ..Default::default() };
     if let Some(v) = value("--workers") {
         cfg.workers = v.parse()?;
     }
@@ -110,7 +111,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         return Ok(());
     }
-    let mut text = TextRenderer::new("Noto Sans", "Noto Sans Arabic");
+    let fonts = ["Noto Sans", "Noto Sans Arabic"].map(|name| FontSpec {
+        pattern: name.into(),
+        points: None,
+        embolden: false,
+    });
+    let mut text = TextRenderer::new(&fonts);
     let mixed = format!("{ENGLISH} {ARABIC}");
     let screens = [
         ("light 11", fill(&mut text, ENGLISH, 11.0, false)),

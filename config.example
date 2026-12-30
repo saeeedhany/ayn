@@ -1,0 +1,37 @@
+# Glint settings. Copy this file to ~/.config/glint/config and remove the #
+# in front of what you want to change. The values shown are the defaults,
+# unless noted.
+
+# Fonts, best first. Later fonts are used for letters the first one lacks.
+#font = monospace:size=10
+# For example: font = Hack:size=10, Kawkab Mono:size=9:embolden=yes
+
+# top or bottom spans the monitor. top-left, top-center, top-right,
+# bottom-left, bottom-center and bottom-right float.
+#position = top
+#width = 500
+#gap = 0
+#offset = 0
+#border = 0
+
+# Colors not set here come from dmenu.background, dmenu.foreground,
+# dmenu.bordercolor and dwm.accentcolor in Xresources, if present.
+#background = #222222
+#foreground = #bbbbbb
+#border-color = #444444
+#accent = #d7a54a
+
+# fill, outline or underline. near marks words one letter away from what you
+# typed, and can also be off.
+#match = fill
+#near = outline
+#count = yes
+
+# Move the bar to the other edge when it would hide a match.
+#avoid = yes
+
+# Tesseract languages, main one first. Each needs its language data.
+#languages = eng
+
+# Close after this many seconds without typing. 0 means never.
+#idle = 120

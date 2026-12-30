@@ -36,7 +36,7 @@ impl Default for ReaderConfig {
             strips: 8,
             scale: 1.0,
             data_dir: None,
-            langs: vec!["eng".into(), "ara".into()],
+            langs: vec!["eng".into()],
         }
     }
 }
@@ -181,9 +181,8 @@ fn owns(job: &Job, rect: &Rect) -> bool {
         && middle < job.core.1 + TOLERANCE
 }
 
-fn is_arabic(line: &Line) -> bool {
-    let arabic = |c: char| ('\u{0600}'..='\u{06FF}').contains(&c) && c.is_alphabetic();
-    line.glyphs.iter().flat_map(|g| g.text.chars()).filter(|c| arabic(*c)).count() > 1
+fn is_text(line: &Line) -> bool {
+    line.glyphs.iter().flat_map(|g| g.text.chars()).filter(|c| c.is_alphabetic()).count() > 1
 }
 
 fn second_pass(job: &Job, doubtful: &[Rect], text_width: i32) -> Vec<Rect> {
@@ -221,8 +220,8 @@ fn work(shared: &Shared, out: &Sender<ReadEvent>) {
     let Some(mut engine) = langs.find_map(start) else {
         return;
     };
-    let mut other = langs.next();
-    let mut second: Option<Engine> = None;
+    let mut waiting: Vec<&String> = langs.collect();
+    let mut others: Vec<Engine> = Vec::new();
     let stopped = || shared.stop.load(Ordering::Relaxed);
     let send = |lines: Vec<Line>| {
         if !lines.is_empty() {
@@ -241,17 +240,14 @@ fn work(shared: &Shared, out: &Sender<ReadEvent>) {
                 if stopped() {
                     break;
                 }
-                if second.is_none() {
-                    second = other.take().and_then(start);
-                }
-                let Some(engine) = &mut second else {
-                    break;
-                };
+                others.extend(waiting.drain(..).filter_map(start));
                 let area = area.intersect(&job.area);
                 let scale = job.scale.min(SECOND_SCALE);
-                let mut lines = read_area(engine, shared, area, scale, out).lines;
-                lines.retain(|l| is_arabic(l) && owns(job, &l.rect));
-                send(lines);
+                for engine in &mut others {
+                    let mut lines = read_area(engine, shared, area, scale, out).lines;
+                    lines.retain(|l| is_text(l) && owns(job, &l.rect));
+                    send(lines);
+                }
             }
         }
         let done = shared.finished.fetch_add(1, Ordering::Relaxed) + 1;

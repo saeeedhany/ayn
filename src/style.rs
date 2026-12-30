@@ -12,15 +12,15 @@ pub struct Style {
 impl Default for Style {
     fn default() -> Self {
         Self {
-            background: [0x2a, 0x28, 0x26],
-            foreground: [0x93, 0x87, 0x7c],
-            border: [0x5e, 0x5b, 0x56],
-            accent: [0xc8, 0xa4, 0x6b],
+            background: [0x22; 3],
+            foreground: [0xbb; 3],
+            border: [0x44; 3],
+            accent: [0xd7, 0xa5, 0x4a],
         }
     }
 }
 
-fn color(value: &str) -> Option<[u8; 3]> {
+pub fn color(value: &str) -> Option<[u8; 3]> {
     let hex = value.strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii())?;
     let part = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
     Some([part(0)?, part(2)?, part(4)?])
@@ -59,10 +59,16 @@ unsafe extern "C" {
         n: c_int,
         value: *mut *mut c_uchar,
     ) -> c_int;
+    fn FcPatternGetInteger(
+        pattern: *const c_void,
+        object: *const c_char,
+        n: c_int,
+        value: *mut c_int,
+    ) -> c_int;
     fn FcPatternDestroy(pattern: *mut c_void);
 }
 
-pub fn font_file(name: &str) -> Option<String> {
+pub fn font_file(name: &str) -> Option<(String, u32)> {
     let name = CString::new(name).ok()?;
     unsafe {
         let pattern = FcNameParse(name.as_ptr().cast());
@@ -80,8 +86,10 @@ pub fn font_file(name: &str) -> Option<String> {
         let mut value = ptr::null_mut();
         let ok = FcPatternGetString(found, c"file".as_ptr(), 0, &mut value) == 0;
         let file = ok.then(|| CStr::from_ptr(value.cast()).to_string_lossy().into_owned());
+        let mut index = 0;
+        FcPatternGetInteger(found, c"index".as_ptr(), 0, &mut index);
         FcPatternDestroy(found);
-        file
+        file.map(|f| (f, index as u32 & 0xffff))
     }
 }
 

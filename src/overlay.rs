@@ -9,6 +9,7 @@ use crossbeam_channel::{Receiver, TryRecvError};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
 use x11rb::protocol::Event;
+use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shm::ConnectionExt as _;
 use x11rb::protocol::xproto::*;
 use x11rb::wrapper::ConnectionExt as _;
@@ -17,18 +18,18 @@ use x11rb::{COPY_DEPTH_FROM_PARENT, CURRENT_TIME, NONE};
 use xkbcommon::xkb::{self, Keysym};
 
 use crate::capture::{CaptureError, capture};
+use crate::config::Config;
 use crate::input::{Edit, Input};
 use crate::matcher::find;
 use crate::reader::{ReadEvent, ReaderConfig, read_all};
 use crate::scene::Scene;
 use crate::shm::Shm;
-use crate::style::{Style, dpi};
+use crate::style::dpi;
 use crate::text::TextRenderer;
 use crate::{Line, Rect};
 
 const GRAB_PATIENCE: Duration = Duration::from_millis(300);
 const HOLD_LIMIT: Duration = Duration::from_secs(5);
-const IDLE_LIMIT: Duration = Duration::from_secs(120);
 const READ_POLL: i32 = 15;
 const LINGER: Duration = Duration::from_secs(2);
 
@@ -261,9 +262,40 @@ fn pasted(conn: &XCBConnection, window: u32, property: u32) -> Result<String, Ov
     Ok(text.lines().next().unwrap_or_default().replace(char::is_control, " "))
 }
 
-pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
+fn monitor(conn: &XCBConnection, screen: &Screen, pointer: (i32, i32)) -> Rect {
+    let whole = Rect::new(0, 0, screen.width_in_pixels.into(), screen.height_in_pixels.into());
+    let ask = || {
+        conn.randr_query_version(1, 5).ok()?.reply().ok().filter(|v| v.minor_version >= 5)?;
+        conn.randr_get_monitors(screen.root, true).ok()?.reply().ok()
+    };
+    let monitors: Vec<Rect> = ask()
+        .map(|r| r.monitors)
+        .unwrap_or_default()
+        .iter()
+        .map(|m| Rect::new(m.x.into(), m.y.into(), m.width.into(), m.height.into()))
+        .map(|m| m.intersect(&whole))
+        .filter(|m| !m.is_empty())
+        .collect();
+    let focused = || {
+        let focus = conn.get_input_focus().ok()?.reply().ok()?.focus;
+        if focus <= 1 || focus == screen.root {
+            return None;
+        }
+        let size = conn.get_geometry(focus).ok()?.reply().ok()?;
+        let at = conn.translate_coordinates(focus, screen.root, 0, 0).ok()?.reply().ok()?;
+        let area = Rect::new(at.dst_x.into(), at.dst_y.into(), size.width.into(), size.height.into());
+        let best = monitors.iter().max_by_key(|m| m.intersect(&area).area())?;
+        (!best.intersect(&area).is_empty()).then_some(*best)
+    };
+    let dot = Rect::new(pointer.0, pointer.1, 1, 1);
+    let under = || monitors.iter().find(|m| !m.intersect(&dot).is_empty()).copied();
+    focused().or_else(under).or(monitors.first().copied()).unwrap_or(whole)
+}
+
+pub fn run(config: Config) -> Result<(), OverlayError> {
     let begun = Instant::now();
-    let text = thread::spawn(TextRenderer::like_dmenu);
+    let fonts = config.fonts.clone();
+    let text = thread::spawn(move || TextRenderer::new(&fonts));
     let (conn, number) =
         XCBConnection::connect(None).map_err(|e| OverlayError::X11(e.to_string()))?;
     let screen = conn.setup().roots[number].clone();
@@ -310,6 +342,7 @@ pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
     grab_keyboard(&conn, root)?;
     let mut keyboard = Keyboard::new(&conn)?;
     let pointer = conn.query_pointer(root)?.reply()?;
+    let monitor = monitor(&conn, &screen, (pointer.root_x.into(), pointer.root_y.into()));
     let frame = Arc::new(capture(&conn, &screen)?);
 
     let gc = conn.generate_id()?;
@@ -317,9 +350,12 @@ pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
     let shm = Shm::new(&conn, width as usize * height as usize * 4)?;
     let mut window = Window { conn: &conn, id, gc, depth: screen.root_depth, shm };
     let stop = Arc::new(AtomicBool::new(false));
-    let text = text.join().map_err(|_| OverlayError::Fonts)?;
+    let text = text.join().ok().filter(TextRenderer::has_fonts).ok_or(OverlayError::Fonts)?;
+    let style = config.style(&resources);
+    let idle = config.idle;
+    let reader = ReaderConfig { langs: config.languages.clone(), ..Default::default() };
     let mut session = Session {
-        scene: Scene::new(frame.clone(), text, Style::from_resources(&resources), dpi),
+        scene: Scene::new(frame.clone(), monitor, text, config, style, dpi),
         lines: Vec::new(),
         input: Input::default(),
     };
@@ -329,7 +365,7 @@ pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
     if std::env::var_os("GLINT_TIMING").is_some() {
         eprintln!("visible after {} ms", begun.elapsed().as_millis());
     }
-    let events = read_all(frame, pointer.root_y.into(), cfg, stop.clone());
+    let events = read_all(frame, pointer.root_y.into(), reader, stop.clone());
 
     let mut reading = true;
     let mut open = true;
@@ -372,14 +408,14 @@ pub fn run(cfg: ReaderConfig) -> Result<(), OverlayError> {
             window.present(&session.scene, &areas)?;
         }
         if open {
-            let left = IDLE_LIMIT.saturating_sub(touched.elapsed());
-            let timeout = if reading { READ_POLL } else { left.as_millis() as i32 + 1 };
+            let left = idle.map(|i| i.saturating_sub(touched.elapsed()).as_millis() as i32 + 1);
+            let timeout = if reading { READ_POLL } else { left.unwrap_or(-1) };
             conn.flush()?;
             waiting = conn.poll_for_event()?;
             if waiting.is_none() {
                 wait(&conn, timeout);
             }
-            open = touched.elapsed() < IDLE_LIMIT;
+            open = idle.is_none_or(|i| touched.elapsed() < i);
         }
     }
 

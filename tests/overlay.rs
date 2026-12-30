@@ -77,6 +77,13 @@ impl Desk {
         command
     }
 
+    fn glint(&self) -> Command {
+        let mut command = self.command(env!("CARGO_BIN_EXE_glint"));
+        command.env("XDG_CONFIG_HOME", "/nonexistent");
+        command.args(["--border", "1", "--languages", "eng ara"]);
+        command
+    }
+
     fn keys(&self, args: &[&str]) {
         assert!(self.command("xdotool").args(args).status().unwrap().success());
     }
@@ -87,13 +94,17 @@ impl Desk {
     }
 
     fn launch(&self) -> Child {
-        let child = self.command(env!("CARGO_BIN_EXE_glint")).spawn().unwrap();
+        let child = self.glint().spawn().unwrap();
         wait_for(|| self.is_open().then_some(()));
         child
     }
 
     fn is_open(&self) -> bool {
-        self.shows([0x5e, 0x5b, 0x56], Rect::new(1907, 10, 1, 60))
+        self.has_bar_at(Rect::new(0, 0, 1, 10))
+    }
+
+    fn has_bar_at(&self, area: Rect) -> bool {
+        self.shows([0x44; 3], area)
     }
 
     fn shows(&self, [r, g, b]: [u8; 3], area: Rect) -> bool {
@@ -117,7 +128,7 @@ impl Desk {
     }
 
     fn is_lit(&self, (x, y): (i32, i32)) -> bool {
-        self.shows([0xc8, 0xa4, 0x6b], Rect::new(x, y, 50, 24))
+        self.shows([0xd7, 0xa5, 0x4a], Rect::new(x, y, 50, 24))
     }
 }
 
@@ -210,7 +221,7 @@ fn exits_when_keyboard_is_held() {
     let mode = GrabMode::ASYNC;
     let grab = desk.conn.grab_keyboard(false, desk.root.root, CURRENT_TIME, mode, mode);
     grab.unwrap().reply().unwrap();
-    let child = desk.command(env!("CARGO_BIN_EXE_glint")).spawn().unwrap();
+    let child = desk.glint().spawn().unwrap();
     assert!(!ends(child).success());
     assert!(!desk.is_open());
 }
@@ -219,7 +230,7 @@ fn exits_when_keyboard_is_held() {
 fn second_launch_exits() {
     let desk = Desk::new(&words(), "us");
     let first = desk.launch();
-    let second = desk.command(env!("CARGO_BIN_EXE_glint")).spawn().unwrap();
+    let second = desk.glint().spawn().unwrap();
     assert!(!ends(second).success());
     desk.keys(&["key", "Escape"]);
     assert!(ends(first).success());
@@ -287,12 +298,55 @@ fn waits_while_the_hotkey_is_held() {
     let mode = GrabMode::ASYNC;
     let grab = desk.conn.grab_keyboard(false, desk.root.root, CURRENT_TIME, mode, mode);
     grab.unwrap().reply().unwrap();
-    let child = desk.command(env!("CARGO_BIN_EXE_glint")).spawn().unwrap();
+    let child = desk.glint().spawn().unwrap();
     sleep(Duration::from_millis(900));
     desk.raw_key(3, 41);
     desk.conn.ungrab_keyboard(CURRENT_TIME).unwrap();
     desk.conn.sync().unwrap();
     wait_for(|| desk.is_open().then_some(()));
     desk.keys(&["key", "Escape"]);
+    assert!(ends(child).success());
+}
+
+#[test]
+fn opens_on_the_monitor_in_use() {
+    let desk = Desk::new(&words(), "us");
+    for (name, place) in [("L", "960/250x1080/280+0+0"), ("R", "960/250x1080/280+960+0")] {
+        let output = if name == "L" { "screen" } else { "none" };
+        let args = ["--setmonitor", name, place, output];
+        assert!(desk.command("xrandr").args(args).status().unwrap().success());
+    }
+    for (pointer, x) in [("1500", 960), ("200", 0)] {
+        desk.keys(&["mousemove", pointer, "500"]);
+        let child = desk.glint().spawn().unwrap();
+        let other = 960 - x;
+        wait_for(|| desk.has_bar_at(Rect::new(x, 0, 1, 10)).then_some(()));
+        assert!(!desk.has_bar_at(Rect::new(other, 0, 1, 10)));
+        desk.keys(&["key", "Escape"]);
+        assert!(ends(child).success());
+    }
+}
+
+#[test]
+fn a_mistake_in_the_config_does_not_stop_it() {
+    let desk = Desk::new(&words(), "us");
+    let path = std::env::temp_dir().join(format!("glint-bad-{}", std::process::id()));
+    fs::write(&path, "gap = wide\nposition = bottom\n").unwrap();
+    let mut command = desk.glint();
+    command.arg("--config").arg(&path).stderr(Stdio::piped());
+    let child = command.spawn().unwrap();
+    wait_for(|| desk.has_bar_at(Rect::new(0, 990, 1, 34)).then_some(()));
+    desk.keys(&["key", "Escape"]);
+    let output = child.wait_with_output().unwrap();
+    fs::remove_file(&path).unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("config line 1"));
+}
+
+#[test]
+fn closes_by_itself_when_idle() {
+    let desk = Desk::new(&words(), "us");
+    let child = desk.glint().args(["--idle", "1"]).spawn().unwrap();
+    wait_for(|| desk.is_open().then_some(()));
     assert!(ends(child).success());
 }

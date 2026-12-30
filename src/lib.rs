@@ -1,4 +1,5 @@
 pub mod capture;
+pub mod config;
 pub mod input;
 pub mod matcher;
 pub mod overlay;

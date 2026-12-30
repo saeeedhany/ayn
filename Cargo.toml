@@ -2,13 +2,16 @@
 name = "glint"
 version = "0.1.0"
 edition = "2024"
+description = "Find any word on the screen"
+license = "MIT"
+readme = "README.md"
 default-run = "glint"
 
 [dependencies]
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
 crossbeam-channel = "0.5"
 libc = "0.2"
-x11rb = { version = "0.14", features = ["allow-unsafe-code", "shm", "xkb"] }
+x11rb = { version = "0.14", features = ["allow-unsafe-code", "randr", "shm", "xkb"] }
 xkbcommon = { version = "0.9", default-features = false, features = ["x11"] }
 zeroize = "1.9"
 

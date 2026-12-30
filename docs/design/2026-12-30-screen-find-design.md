@@ -56,11 +56,18 @@ Revised after first use: it should look and behave like dmenu, plain and calm.
    $ git [commit] -m      undo a [commit]
 ```
 
-1. The bar has the size, place, font, colors and border of the owner's dmenu, read from Xresources.
+1. The bar looks like dmenu. Its font, place, size, border, marks and languages are settings, and unset colors come from Xresources.
 2. The screen keeps its normal look. There is no dimming, glow, animation or progress line.
 3. Exact matches get a flat fill in the dwm accent color. Near matches get a thin outline.
 4. The count sits on the right. A problem, such as a missing language, is written there instead.
-5. Typing and editing use the dmenu keys. Esc, Enter or a click closes.
+5. The bar opens on the monitor in use, and moves to the other edge only when it would hide a match.
+6. Typing and editing use the dmenu keys. Esc, Enter or a click closes.
+
+## Settings
+
+Order, strongest first: flags, `~/.config/glint/config`, Xresources for colors, built in defaults. A mistake in the file is reported with its line number and does not stop Glint. A mistake in a flag does.
+
+A file was chosen over a compiled `config.h` so nobody has to rebuild, and over flags alone so hotkey lines stay short.
 
 ## Matching
 

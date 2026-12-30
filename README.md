@@ -1,8 +1,36 @@
 # Glint
 
-Find any word on your screen. Press a hotkey, type, and every visible match is marked, in any app, including text inside images. It looks and types like dmenu.
+Find any word on your screen. Press a hotkey, type, and every visible match is marked, in any program, including text inside images. It looks and types like dmenu.
 
-Works on X11, in English and Arabic.
+```
+                                 +------------------------+
+                                 | commit|              2 |
+                                 +------------------------+
+   $ git [commit] -m      undo a [commit]
+```
+
+It runs on X11 and reads any language Tesseract supports. Nothing runs in the background.
+
+## Install
+
+You need Rust, curl, fontconfig, libxcb, libxkbcommon with X11 support, and Tesseract with its development files.
+
+```
+./install.sh
+```
+
+This installs to `~/.local`. Set `PREFIX` to install elsewhere, and run `./install.sh uninstall` to remove it. On Arch you can build a package instead:
+
+```
+cd packaging/arch && makepkg -si
+```
+
+Then bind a key. For sxhkd:
+
+```
+super + shift + f
+    glint
+```
 
 ## Use
 
@@ -12,22 +40,23 @@ Works on X11, in English and Arabic.
 
 A filled mark is an exact match. An outline is a near match, one letter away from what you typed. The number on the right is the count.
 
-Colors come from the `dmenu.*` and `dwm.accentcolor` entries in Xresources.
+## Settings
 
-## Install
-
-You need Rust, curl, Tesseract with English and Arabic data, and libxkbcommon.
+Settings live in `~/.config/glint/config`, one `name = value` per line. Every line is optional. [config.example](config.example) lists them all with their defaults.
 
 ```
-./install.sh
+font = Hack:size=10
+position = top-right
+gap = 12
+accent = #c8ad6e
+languages = eng deu
 ```
 
-Then bind a key. For sxhkd:
+Every setting is also a flag, for example `glint --position bottom`, and flags win over the file. Colors you do not set come from the `dmenu.*` and `dwm.accentcolor` entries in Xresources. See `man glint`.
 
-```
-super + shift + f
-    ~/.local/bin/glint
-```
+## Languages
+
+Put your main language first. The others are tried where the main one is unsure, so each one adds a little time. Every language needs its Tesseract data, for example the package `tesseract-data-ara` on Arch.
 
 ## Privacy
 
@@ -38,9 +67,9 @@ The install script downloads one English language file and checks it against a f
 ## Limits
 
 1. Only what is visible can be found.
-2. Very small, stylized or low contrast text can be misread.
-3. The screen is frozen while Glint is open. It closes by itself after two minutes without typing, or when a screen locker starts.
-4. A few isolated Arabic phrases are not recognized by Tesseract.
+2. Very small, stylized or low contrast text can be misread, and a few isolated Arabic phrases are not recognized.
+3. The screen is frozen while Glint is open. It closes when a screen locker starts, or after two minutes without typing.
+4. Wayland is not supported.
 
 ## Development
 
@@ -49,4 +78,8 @@ cargo test
 cargo run --release --bin glint-bench
 ```
 
-The overlay tests need Xvfb, xdotool and setxkbmap. They run on private virtual displays.
+The overlay tests need Xvfb, xdotool, xrandr and setxkbmap. They run on private virtual displays. The benchmark needs English and Arabic data.
+
+## License
+
+MIT

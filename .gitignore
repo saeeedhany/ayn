@@ -1,2 +1,4 @@
 target/
 .remember/
+/packaging/arch/*
+!/packaging/arch/PKGBUILD

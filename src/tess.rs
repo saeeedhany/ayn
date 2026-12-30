@@ -10,6 +10,14 @@ const SPARSE_TEXT: c_int = 11;
 const LEVEL_LINE: c_int = 2;
 const LEVEL_WORD: c_int = 3;
 const LEVEL_SYMBOL: c_int = 4;
+const SYSTEM_DATA: [&str; 6] = [
+    "/usr/local/share/glint/tessdata",
+    "/usr/share/glint/tessdata",
+    "/usr/local/share/tessdata",
+    "/usr/share/tessdata",
+    "/usr/share/tesseract/tessdata",
+    "/usr/share/tesseract-ocr/5/tessdata",
+];
 const MIN_CONFIDENCE: f32 = 40.0;
 const SURE_CONFIDENCE: f32 = 80.0;
 
@@ -95,7 +103,7 @@ fn data_dirs() -> Vec<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")))
         .map(|d| d.join("glint/tessdata"));
     let system = std::env::var_os("TESSDATA_PREFIX").map(PathBuf::from);
-    own.into_iter().chain(system).chain(["/usr/share/tessdata".into()]).collect()
+    own.into_iter().chain(system).chain(SYSTEM_DATA.map(PathBuf::from)).collect()
 }
 
 pub fn find_language(data_dir: Option<&Path>, lang: &str) -> Option<PathBuf> {

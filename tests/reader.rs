@@ -22,7 +22,7 @@ fn read(frame: Frame, cfg: ReaderConfig) -> (Vec<Line>, Vec<String>) {
 }
 
 fn small() -> ReaderConfig {
-    ReaderConfig { workers: 4, ..Default::default() }
+    ReaderConfig { workers: 4, langs: vec!["eng".into(), "ara".into()], ..Default::default() }
 }
 
 #[test]

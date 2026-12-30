@@ -1,0 +1,105 @@
+.TH GLINT 1 "December 2026" "glint 0.1.0"
+.SH NAME
+glint \- find any word on the screen
+.SH SYNOPSIS
+.B glint
+.RI [ options ]
+.SH DESCRIPTION
+Glint freezes the screen, reads the text on it and marks every place that
+matches what you type, in any program and also inside images.
+It looks and types like
+.BR dmenu (1).
+Bind it to a key in your window manager or hotkey program.
+.SH OPTIONS
+Every option can also be written in the config file as
+.IR "name = value" ,
+without the leading dashes.
+.TP
+.BI \-\-config " file"
+Read this file instead of the default one.
+.TP
+.BI \-\-font " list"
+Fonts, best first, separated by commas.
+Each is a fontconfig name such as
+.IR "Hack:size=10" .
+Add
+.I :embolden=yes
+to make a font heavier.
+Later fonts are used for letters the first one lacks.
+.TP
+.BI \-\-position " where"
+.I top
+or
+.I bottom
+spans the monitor.
+.IR top\-left ", " top\-center ", " top\-right ", "
+.IR bottom\-left ", " bottom\-center " and " bottom\-right
+float.
+.TP
+.BI \-\-width " pixels"
+Width of a floating bar.
+.TP
+.BI \-\-gap " pixels"
+Space at the sides.
+.TP
+.BI \-\-offset " pixels"
+Space between the bar and the top or bottom of the monitor.
+.TP
+.BI \-\-border " pixels"
+Border thickness.
+.TP
+.BI \-\-background " color"
+.TQ
+.BI \-\-foreground " color"
+.TQ
+.BI \-\-border\-color " color"
+.TQ
+.BI \-\-accent " color"
+Colors, written as
+.IR #rrggbb .
+The accent is the color of the marks.
+.TP
+.BI \-\-match " mark"
+.IR fill ", " outline " or " underline .
+.TP
+.BI \-\-near " mark"
+The mark for words one letter away from what you typed, or
+.IR off .
+.TP
+.BI \-\-count " yes|no"
+Show how many matches there are.
+.TP
+.BI \-\-avoid " yes|no"
+Move the bar to the other edge when it would hide a match.
+.TP
+.BI \-\-languages " list"
+Tesseract languages, main one first.
+The others are tried where the main one is unsure.
+.TP
+.BI \-\-idle " seconds"
+Close after this long without typing.
+0 means never.
+.TP
+.BR \-h ", " \-\-help
+.TQ
+.BR \-v ", " \-\-version
+.SH KEYS
+The editing keys of dmenu work: Ctrl with a, b, d, e, f, h, u, w and y, the
+arrows, Home, End, Backspace and Delete.
+Escape, Return or a mouse click closes.
+.SH FILES
+.TP
+.I ~/.config/glint/config
+Settings.
+Flags win over this file.
+Colors missing from both come from
+.IR dmenu.background ", " dmenu.foreground ", " dmenu.bordercolor " and " dwm.accentcolor
+in Xresources.
+.TP
+.I ~/.local/share/glint/tessdata
+Language data searched before the system folders.
+.SH EXIT STATUS
+0 after a normal close, 1 if it could not open, 2 for a bad option.
+.SH SEE ALSO
+.BR dmenu (1),
+.BR tesseract (1)

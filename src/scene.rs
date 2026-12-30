@@ -1,23 +1,23 @@
 use std::sync::Arc;
 
+use crate::config::{Config, Mark, Side};
 use crate::input::Input;
 use crate::style::Style;
 use crate::text::{TextRenderer, mix};
 use crate::{Frame, Match, Rect};
 
-const WIDTH: i32 = 500;
-const BORDER: i32 = 1;
-const GAP: i32 = 12;
-const POINTS: f32 = 10.0;
 const CONTRAST: f32 = 60.0;
 
 pub struct Scene {
     frame: Arc<Frame>,
     canvas: Frame,
     text: TextRenderer,
+    config: Config,
     style: Style,
     size: f32,
     font_height: i32,
+    home: Rect,
+    away: Rect,
     bar: Rect,
     matches: Vec<Match>,
     notices: Vec<String>,
@@ -33,30 +33,59 @@ fn luma(px: &[u8]) -> f32 {
     px[0] as f32 * 0.114 + px[1] as f32 * 0.587 + px[2] as f32 * 0.299
 }
 
+fn rgb_luma(rgb: [u8; 3]) -> f32 {
+    luma(&[rgb[2], rgb[1], rgb[0]])
+}
+
+fn place(config: &Config, monitor: &Rect, height: i32, bottom: bool) -> Rect {
+    let border = config.border;
+    let room = (monitor.w - 2 * config.gap).max(1);
+    let outer = match config.side {
+        Side::Full => room,
+        _ => (config.width + 2 * border).min(room),
+    };
+    let x = match config.side {
+        Side::Full | Side::Left => monitor.x + config.gap,
+        Side::Center => monitor.x + (monitor.w - outer) / 2,
+        Side::Right => monitor.right() - config.gap - outer,
+    };
+    let tall = height + 2 * border;
+    let offset = config.offset.min((monitor.h - tall).max(0));
+    let y = if bottom { monitor.bottom() - offset - tall } else { monitor.y + offset };
+    Rect::new(x + border, y + border, (outer - 2 * border).max(1), height)
+}
+
 impl Scene {
-    pub fn new(frame: Arc<Frame>, mut text: TextRenderer, style: Style, dpi: f32) -> Self {
-        let size = POINTS * dpi / 72.0;
+    pub fn new(
+        frame: Arc<Frame>,
+        monitor: Rect,
+        mut text: TextRenderer,
+        config: Config,
+        style: Style,
+        dpi: f32,
+    ) -> Self {
+        let size = text.points() * dpi / 72.0;
         let font_height = text.font_height(size);
-        let height = font_height + 2;
-        let screen = frame.bounds();
-        let width = WIDTH.min(screen.w - 2 * (GAP + BORDER)).max(1);
-        let x = screen.w - width - BORDER - GAP;
+        let home = place(&config, &monitor, font_height + 2, config.bottom);
         let canvas = Frame {
             width: frame.width,
             height: frame.height,
             bgrx: frame.bgrx.clone(),
         };
         let mut scene = Self {
-            bar: Rect::new(x, height + GAP + BORDER, width, height),
-            damage: vec![screen],
+            home,
+            away: place(&config, &monitor, font_height + 2, !config.bottom),
+            bar: home,
+            damage: vec![frame.bounds()],
+            notices: config.problems.clone(),
             frame,
             canvas,
             text,
+            config,
             style,
             size,
             font_height,
             matches: Vec::new(),
-            notices: Vec::new(),
             finished: false,
         };
         scene.draw_bar(&Input::default());
@@ -85,13 +114,27 @@ impl Scene {
         std::mem::take(&mut self.damage)
     }
 
-    pub fn update(&mut self, input: &Input, found: Vec<Match>) {
+    fn covered(&self, bar: &Rect) -> usize {
+        let bar = bar.grow(self.config.border);
+        self.matches.iter().filter(|m| !m.rect.intersect(&bar).is_empty()).count()
+    }
+
+    pub fn update(&mut self, input: &Input, mut found: Vec<Match>) {
+        if self.config.near.is_none() {
+            found.retain(|m| !m.near);
+        }
         let old = std::mem::replace(&mut self.matches, found);
-        let gone: Vec<Rect> = old
+        let mut gone: Vec<Rect> = old
             .iter()
             .filter(|m| !self.matches.contains(m))
             .map(|m| outline(&m.rect))
             .collect();
+        let hides_more = self.covered(&self.home) > self.covered(&self.away);
+        let bar = if self.config.avoid && hides_more { self.away } else { self.home };
+        if bar != self.bar {
+            gone.push(self.bar.grow(self.config.border));
+            self.bar = bar;
+        }
         for area in &gone {
             self.restore(area);
         }
@@ -132,17 +175,25 @@ impl Scene {
             return;
         }
         let accent = self.style.accent;
-        if m.near {
-            let r = area;
-            let sides = [
-                Rect::new(r.x, r.y, r.w, 1),
-                Rect::new(r.x, r.bottom() - 1, r.w, 1),
-                Rect::new(r.x, r.y, 1, r.h),
-                Rect::new(r.right() - 1, r.y, 1, r.h),
-            ];
-            sides.iter().for_each(|s| self.canvas.fill(s, accent));
-            return;
+        let kind = if m.near { self.config.near } else { Some(self.config.exact) };
+        let r = area;
+        let base = Rect::new(r.x, r.bottom() - 2, r.w, 2);
+        let sides = [
+            Rect::new(r.x, r.y, r.w, 1),
+            Rect::new(r.x, r.bottom() - 1, r.w, 1),
+            Rect::new(r.x, r.y, 1, r.h),
+            Rect::new(r.right() - 1, r.y, 1, r.h),
+        ];
+        match kind {
+            None => {}
+            Some(Mark::Outline) => sides.iter().for_each(|s| self.canvas.fill(s, accent)),
+            Some(Mark::Underline) => self.canvas.fill(&base.intersect(&r), accent),
+            Some(Mark::Fill) => self.fill_match(area),
         }
+    }
+
+    fn fill_match(&mut self, area: Rect) {
+        let accent = self.style.accent;
         let edges = [area.y, area.bottom() - 1];
         let mut around: Vec<f32> = edges
             .iter()
@@ -154,7 +205,9 @@ impl Scene {
         let ink = (area.y..area.bottom())
             .flat_map(|y| self.frame.bgrx[self.span(y, &area)].chunks(4))
             .fold(CONTRAST, |most, px| most.max(away(px)));
-        let [r, g, b] = self.style.background;
+        let far = |c: &[u8; 3]| (rgb_luma(*c) - rgb_luma(accent)).abs();
+        let Style { background, foreground, .. } = self.style;
+        let [r, g, b] = if far(&background) >= far(&foreground) { background } else { foreground };
         for y in area.y..area.bottom() {
             let span = self.span(y, &area);
             let source = self.frame.bgrx[span.clone()].chunks(4);
@@ -168,24 +221,23 @@ impl Scene {
     fn draw_bar(&mut self, input: &Input) {
         let bar = self.bar;
         let Style { background, foreground, border, .. } = self.style;
-        self.mark(&bar.grow(BORDER));
-        self.canvas.fill(&bar.grow(BORDER), border);
+        self.mark(&bar.grow(self.config.border));
+        self.canvas.fill(&bar.grow(self.config.border), border);
         self.canvas.fill(&bar, background);
         let pad = self.font_height / 2;
         let blank = input.text().trim().is_empty();
-        let right = if !self.notices.is_empty() {
-            self.notices.join(", ")
-        } else if !blank && (self.finished || !self.matches.is_empty()) {
-            self.matches.len().to_string()
-        } else {
-            String::new()
-        };
+        let known = !self.matches.is_empty() || (self.finished && self.notices.is_empty());
+        let mut right = self.notices.clone();
+        if self.config.count && !blank && known {
+            right.push(self.matches.len().to_string());
+        }
         let mut room = Rect::new(bar.x + pad, bar.y, bar.w - 2 * pad, bar.h).intersect(&bar);
         if !right.is_empty() {
-            let raster = self.text.raster_line(&right, 0, self.size, bar.h);
-            let x = room.right() - raster.width;
-            self.canvas.blend(&raster, x, bar.y, foreground, &room);
-            room.w = (room.w - raster.width - self.font_height).max(0);
+            let raster = self.text.raster_line(&right.join("  "), 0, self.size, bar.h);
+            let width = raster.width.min(room.w * 2 / 3);
+            let side = Rect::new(room.right() - width, room.y, width, room.h);
+            self.canvas.blend(&raster, side.x, bar.y, foreground, &side);
+            room.w = (room.w - width - self.font_height).max(0);
         }
         let raster = self.text.raster_line(input.text(), input.cursor(), self.size, bar.h);
         let shift = (raster.caret + 2 - room.w).max(0);
@@ -206,9 +258,22 @@ mod tests {
         input
     }
 
-    fn scene() -> Scene {
+    fn with(change: &[(&str, &str)]) -> Scene {
+        let mut config = Config::default();
+        for (key, value) in [("position", "top-right"), ("border", "1"), ("gap", "12")]
+            .iter()
+            .chain(change)
+        {
+            config.set(key, value).unwrap();
+        }
         let frame = Arc::new(Frame::filled(800, 600, [200; 3]));
-        Scene::new(frame, TextRenderer::like_dmenu(), Style::default(), 96.0)
+        let text = TextRenderer::new(&config.fonts);
+        let monitor = frame.bounds();
+        Scene::new(frame, monitor, text, config, Style::default(), 96.0)
+    }
+
+    fn scene() -> Scene {
+        with(&[])
     }
 
     fn hit(x: i32, y: i32, near: bool) -> Match {
@@ -270,9 +335,61 @@ mod tests {
     }
 
     #[test]
+    fn every_position_stays_on_its_monitor() {
+        let monitor = Rect::new(1000, 200, 900, 700);
+        for edge in ["top", "bottom"] {
+            for side in ["", "-left", "-center", "-right"] {
+                let mut c = Config { border: 2, gap: 10, offset: 5, ..Config::default() };
+                c.set("position", &format!("{edge}{side}")).unwrap();
+                let bar = place(&c, &monitor, 20, c.bottom).grow(2);
+                assert_eq!(bar.intersect(&monitor), bar, "{edge}{side}");
+                let y = if c.bottom { 900 - 5 - 24 } else { 205 };
+                assert_eq!((bar.y, bar.h), (y, 24));
+                assert_eq!(bar.w, if side.is_empty() { 880 } else { 504 });
+            }
+        }
+    }
+
+    #[test]
+    fn bar_steps_aside_only_when_it_hides_a_match() {
+        let mut s = scene();
+        let home = s.bar;
+        let under = hit(home.x + 40, home.y, false);
+        s.update(&typed("ab"), vec![under]);
+        assert!(s.bar.y > 500);
+        assert_eq!(pixel(&s, under.rect.x + 30, under.rect.y + 10), Style::default().accent);
+        s.update(&typed("abc"), vec![hit(100, 300, false)]);
+        assert_eq!(s.bar, home);
+        assert_eq!(pixel(&s, home.x + 40, 580), [200; 3]);
+        let mut s = with(&[("avoid", "no")]);
+        s.update(&typed("ab"), vec![under]);
+        assert_eq!(s.bar, home);
+    }
+
+    #[test]
+    fn marks_can_be_chosen() {
+        let mut s = with(&[("match", "underline"), ("near", "off")]);
+        s.update(&typed("ab"), vec![hit(100, 100, false), hit(300, 100, true)]);
+        assert_eq!(s.matches.len(), 1);
+        assert_eq!(pixel(&s, 130, 120), Style::default().accent);
+        assert_eq!(pixel(&s, 130, 110), [200; 3]);
+        assert_eq!(pixel(&s, 298, 110), [200; 3]);
+    }
+
+    #[test]
+    fn other_scripts_find_their_own_font() {
+        let mut text = TextRenderer::new(&Config::default().fonts);
+        for word in ["Привет", "مرحبا", "你好", "a ب я"] {
+            assert!(text.raster(word, 16.0).alpha.iter().any(|a| *a > 100), "{word}");
+        }
+    }
+
+    #[test]
     fn tiny_screen_does_not_panic() {
         let frame = Arc::new(Frame::filled(30, 20, [0; 3]));
-        let mut s = Scene::new(frame, TextRenderer::like_dmenu(), Style::default(), 96.0);
+        let config = Config { border: 3, gap: 40, offset: 90, ..Config::default() };
+        let text = TextRenderer::new(&config.fonts);
+        let mut s = Scene::new(frame, Rect::new(0, 0, 30, 20), text, config, Style::default(), 96.0);
         s.add_notice("problem".into());
         s.update(&typed("abc"), vec![hit(-5, 10, false), hit(500, 500, false)]);
     }

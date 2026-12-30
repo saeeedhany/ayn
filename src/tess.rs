@@ -116,6 +116,7 @@ pub fn find_language(data_dir: Option<&Path>, lang: &str) -> Option<PathBuf> {
 pub struct Reading {
     pub lines: Vec<Line>,
     pub doubtful: Vec<Rect>,
+    pub certain: Vec<Rect>,
     pub text_width: i32,
 }
 
@@ -176,6 +177,7 @@ impl Engine {
     unsafe fn collect(&mut self) -> Reading {
         let mut lines: Vec<Line> = Vec::new();
         let mut doubtful: Vec<Rect> = Vec::new();
+        let mut certain: Vec<Rect> = Vec::new();
         let mut text_width = 0;
         unsafe {
             let it = TessBaseAPIGetIterator(self.api);
@@ -196,7 +198,11 @@ impl Engine {
                     keep = confidence >= MIN_CONFIDENCE;
                     if let Some(rect) = bounding_box(page, LEVEL_WORD) {
                         text_width += rect.w;
-                        words.push(Word { rect, sure: confidence >= SURE_CONFIDENCE });
+                        let sure = confidence >= SURE_CONFIDENCE;
+                        if sure {
+                            certain.push(rect);
+                        }
+                        words.push(Word { rect, sure });
                     }
                     new_word = true;
                 }
@@ -227,7 +233,7 @@ impl Engine {
             TessResultIteratorDelete(it);
         }
         lines.retain(|l| !l.glyphs.is_empty());
-        Reading { lines, doubtful, text_width }
+        Reading { lines, doubtful, certain, text_width }
     }
 }
 

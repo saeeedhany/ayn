@@ -75,7 +75,7 @@ The install script downloads one English language file and checks it against a f
 ## Limits
 
 1. Only what is visible can be found.
-2. Very small, stylized or low contrast text can be misread, and a few isolated Arabic phrases are not recognized.
+2. Very small, stylized or barely visible text can be misread, light text in a tight badge is often missed, and a few isolated Arabic phrases are not recognized.
 3. The screen is frozen while Glint is open. It closes when a screen locker starts, or after two minutes without typing.
 4. Wayland is not supported.
 

@@ -74,7 +74,7 @@ A file was chosen over a compiled `config.h` so nobody has to rebuild, and over 
 One Rust binary with five parts, each testable alone:
 
 1. **capture**: takes the screen into shared memory through X11.
-2. **reader**: prepares tiles and runs Tesseract through its library, with one engine per worker thread. It emits letters with their positions.
+2. **reader**: prepares tiles and runs Tesseract through its library, with one engine per worker thread. It emits letters with their positions. Once a tile is read, whatever was not read with confidence is read again, enlarged and with every background turned white, which finds small and pale text. The first results do not wait for this.
 3. **matcher**: pure logic. Takes letters and a query, returns rectangles.
 4. **overlay**: a fullscreen X11 window that draws the frozen capture, the marks and the bar. It needs no compositor and is not managed by the window manager.
 5. **app**: connects the parts through channels and owns startup and shutdown.

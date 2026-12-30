@@ -2,6 +2,7 @@ pub mod capture;
 pub mod config;
 mod fit;
 pub mod input;
+mod level;
 pub mod matcher;
 pub mod overlay;
 pub mod reader;

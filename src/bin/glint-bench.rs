@@ -18,13 +18,13 @@ const ARABIC: &str = "مرحبا كتاب مدينة شمس قمر طريق سي
     مدرسة رسالة";
 
 type Placed = Vec<(String, Rect)>;
+type Colors = ([u8; 3], [u8; 3]);
 
-fn fill(text: &mut TextRenderer, words: &str, size: f32, dark: bool) -> (Frame, Placed) {
-    let (bg, fg) = if dark {
-        ([30, 30, 46], [205, 214, 244])
-    } else {
-        ([255, 255, 255], [40, 40, 40])
-    };
+const LIGHT: Colors = ([255; 3], [40; 3]);
+const DARK: Colors = ([30, 30, 46], [205, 214, 244]);
+const PALE: Colors = ([112, 184, 255], [255; 3]);
+
+fn fill(text: &mut TextRenderer, words: &str, size: f32, (bg, fg): Colors) -> (Frame, Placed) {
     let mut frame = Frame::filled(1920, 1080, bg);
     let mut placed = Vec::new();
     let words: Vec<&str> = words.split_whitespace().collect();
@@ -119,11 +119,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut text = TextRenderer::new(&fonts);
     let mixed = format!("{ENGLISH} {ARABIC}");
     let screens = [
-        ("light 11", fill(&mut text, ENGLISH, 11.0, false)),
-        ("light 13", fill(&mut text, ENGLISH, 13.0, false)),
-        ("dark 15", fill(&mut text, ENGLISH, 15.0, true)),
-        ("arabic 17", fill(&mut text, ARABIC, 17.0, false)),
-        ("mixed 16", fill(&mut text, &mixed, 16.0, true)),
+        ("light 11", fill(&mut text, ENGLISH, 11.0, LIGHT)),
+        ("light 13", fill(&mut text, ENGLISH, 13.0, LIGHT)),
+        ("dark 15", fill(&mut text, ENGLISH, 15.0, DARK)),
+        ("pale 15", fill(&mut text, ENGLISH, 15.0, PALE)),
+        ("arabic 17", fill(&mut text, ARABIC, 17.0, LIGHT)),
+        ("mixed 16", fill(&mut text, &mixed, 16.0, DARK)),
     ];
     for (name, (frame, placed)) in screens {
         let (first, total, lines) = run(Arc::new(frame), &cfg);

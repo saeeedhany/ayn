@@ -3,11 +3,11 @@ mod common;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use common::screen;
+use common::{renderer, screen};
 use glint::matcher::find;
 use glint::reader::{ReadEvent, ReaderConfig, read_all};
 use glint::tess::{Engine, EngineError};
-use glint::{Frame, Line};
+use glint::{Frame, Line, Rect};
 
 fn read(frame: Frame, cfg: ReaderConfig) -> (Vec<Line>, Vec<String>) {
     let (mut lines, mut missing) = (Vec::new(), Vec::new());
@@ -122,6 +122,41 @@ fn finds_words_on_every_strip_once() {
 fn finds_large_heading() {
     let (lines, _) = read(screen(&[("Mountain", 150.0, 200, 300)], false), small());
     assert_eq!(find(&lines, "mountain").len(), 1);
+}
+
+fn buttons(word: &str) -> (Frame, Vec<Rect>) {
+    let colors = [
+        ([112, 184, 255], [255; 3]),
+        ([245, 196, 124], [255; 3]),
+        ([255; 3], [184; 3]),
+        ([23, 17, 13], [114, 100, 90]),
+        ([225, 241, 246], [184, 196, 201]),
+    ];
+    let mut frame = Frame::filled(1920, 1080, [255; 3]);
+    let raster = renderer().raster(word, 15.0);
+    let mut places = Vec::new();
+    for (i, (back, ink)) in colors.into_iter().enumerate() {
+        let at = Rect::new(120 + 260 * i as i32, 300 + 90 * i as i32, raster.width, raster.height);
+        frame.fill(&Rect::new(at.x - 18, at.y - 10, at.w + 36, at.h + 20), back);
+        let all = frame.bounds();
+        frame.blend(&raster, at.x, at.y, ink, &all);
+        places.push(at);
+    }
+    (frame, places)
+}
+
+#[test]
+fn reads_pale_text_on_colored_buttons() {
+    for word in ["Download", "مدينة"] {
+        let (frame, places) = buttons(word);
+        let (lines, _) = read(frame, small());
+        let found = find(&lines, word);
+        let hits = |at: &&Rect| {
+            found.iter().filter(|m| !m.near && at.grow(3).intersect(&m.rect) == m.rect).count() == 1
+        };
+        assert_eq!(places.iter().filter(hits).count(), places.len(), "{word} {found:?}");
+        assert_eq!(found.len(), places.len(), "{word}");
+    }
 }
 
 #[test]

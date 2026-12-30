@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
@@ -7,6 +7,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use zeroize::Zeroizing;
 
 use crate::fit::fit;
+use crate::level::level;
 use crate::tess::{Engine, Reading, find_language};
 use crate::{Frame, Line, Rect};
 
@@ -20,6 +21,8 @@ const FLAT: u8 = 16;
 const MARGIN: i32 = 12;
 const MIN_BLOCK: i32 = 200;
 const SECOND_SCALE: f32 = 1.0;
+const FAINT_SCALE: f32 = 1.5;
+const AROUND_KNOWN: i32 = 2;
 
 #[derive(Clone, Debug)]
 pub struct ReaderConfig {
@@ -103,14 +106,38 @@ fn luma(px: &[u8]) -> f32 {
     px[0] as f32 * 0.114 + px[1] as f32 * 0.587 + px[2] as f32 * 0.299
 }
 
-fn gray(frame: &Frame, area: Rect, scale: f32) -> (Zeroizing<Vec<u8>>, u32, u32) {
-    let (w, h) = (area.w as usize, area.h as usize);
+fn brightness(frame: &Frame, area: Rect) -> Zeroizing<Vec<f32>> {
+    let w = area.w as usize;
     let stride = frame.width as usize * 4;
-    let mut plain = Zeroizing::new(Vec::with_capacity(w * h));
+    let mut plain = Zeroizing::new(Vec::with_capacity(w * area.h as usize));
     for y in area.y as usize..area.bottom() as usize {
         let row = &frame.bgrx[y * stride + area.x as usize * 4..][..w * 4];
         plain.extend(row.as_chunks::<4>().0.iter().map(|p| luma(p)));
     }
+    plain
+}
+
+fn faint(frame: &Frame, area: Rect, known: &[Rect]) -> Zeroizing<Vec<f32>> {
+    let mut plain = level(frame, area);
+    for word in known {
+        let part = word.grow(AROUND_KNOWN).intersect(&area);
+        if part.area() == 0 {
+            continue;
+        }
+        for y in part.y - area.y..part.bottom() - area.y {
+            let start = (y * area.w + part.x - area.x) as usize;
+            plain[start..][..part.w as usize].fill(255.0);
+        }
+    }
+    plain
+}
+
+fn gray(frame: &Frame, area: Rect, scale: f32, known: Option<&[Rect]>) -> (Zeroizing<Vec<u8>>, u32, u32) {
+    let (w, h) = (area.w as usize, area.h as usize);
+    let plain = match known {
+        Some(known) => faint(frame, area, known),
+        None => brightness(frame, area),
+    };
     let ow = ((w as f32 * scale) as usize).max(1);
     let oh = ((h as f32 * scale) as usize).max(1);
     let axis = |out: usize, len: usize| -> Vec<(usize, usize, f32)> {
@@ -155,9 +182,10 @@ fn read_area(
     shared: &Shared,
     area: Rect,
     scale: f32,
+    known: Option<&[Rect]>,
     out: &Sender<ReadEvent>,
 ) -> Reading {
-    let (pixels, w, h) = gray(shared.frame, area, scale);
+    let (pixels, w, h) = gray(shared.frame, area, scale, known);
     let mut reading = engine.read(&pixels, w, h, shared.stop).unwrap_or_else(|_| {
         let _ = out.send(ReadEvent::Failed);
         Reading::default()
@@ -170,7 +198,7 @@ fn read_area(
         fit(shared.frame, line);
     }
     reading.text_width = (reading.text_width as f32 / scale) as i32;
-    for rect in &mut reading.doubtful {
+    for rect in reading.doubtful.iter_mut().chain(&mut reading.certain) {
         *rect = to_screen(*rect, area, scale);
     }
     reading
@@ -200,10 +228,24 @@ fn second_pass(job: &Job, doubtful: &[Rect], text_width: i32) -> Vec<Rect> {
         .collect()
 }
 
+#[derive(Default)]
+struct Seen {
+    words: Vec<Rect>,
+    tried: Vec<Rect>,
+}
+
+impl Seen {
+    fn has_tried(&self, area: &Rect) -> bool {
+        let shared: i64 = self.tried.iter().map(|t| t.intersect(area).area()).sum();
+        2 * shared > area.area()
+    }
+}
+
 struct Shared<'a> {
     frame: &'a Frame,
     jobs: Vec<Job>,
     next: AtomicUsize,
+    again: Mutex<Vec<(Job, Seen)>>,
     finished: AtomicUsize,
     stop: &'a AtomicBool,
     dir: Option<&'a Path>,
@@ -230,30 +272,51 @@ fn work(shared: &Shared, out: &Sender<ReadEvent>) {
             let _ = out.send(ReadEvent::Lines(lines));
         }
     };
-    while !stopped() {
-        let Some(job) = shared.jobs.get(shared.next.fetch_add(1, Ordering::Relaxed)) else {
-            break;
-        };
-        if !is_flat(shared.frame, job.area) {
-            let mut reading = read_area(&mut engine, shared, job.area, job.scale, out);
-            reading.lines.retain(|l| owns(job, &l.rect));
-            send(reading.lines);
-            for area in second_pass(job, &reading.doubtful, reading.text_width) {
-                if stopped() {
-                    break;
-                }
-                others.extend(waiting.drain(..).filter_map(start));
-                let area = area.intersect(&job.area);
-                let scale = job.scale.min(SECOND_SCALE);
-                for engine in &mut others {
-                    let mut lines = read_area(engine, shared, area, scale, out).lines;
-                    lines.retain(|l| is_text(l) && owns(job, &l.rect));
-                    send(lines);
-                }
+    let mut read = |job: &Job, seen: Option<&Seen>| -> Seen {
+        if is_flat(shared.frame, job.area) {
+            return Seen::default();
+        }
+        let known = seen.map(|s| s.words.as_slice());
+        let mut tried = Vec::new();
+        let mut reading = read_area(&mut engine, shared, job.area, job.scale, known, out);
+        reading.lines.retain(|l| owns(job, &l.rect));
+        send(reading.lines);
+        for area in second_pass(job, &reading.doubtful, reading.text_width) {
+            if stopped() {
+                break;
+            }
+            let area = area.intersect(&job.area);
+            if seen.is_some_and(|s| s.has_tried(&area)) {
+                continue;
+            }
+            tried.push(area);
+            others.extend(waiting.drain(..).filter_map(start));
+            let scale = job.scale.min(SECOND_SCALE);
+            for engine in &mut others {
+                let mut other = read_area(engine, shared, area, scale, known, out);
+                other.lines.retain(|l| is_text(l) && owns(job, &l.rect));
+                send(other.lines);
+                reading.certain.extend(other.certain);
             }
         }
+        Seen { words: reading.certain, tried }
+    };
+    while !stopped() {
+        let next = shared.jobs.get(shared.next.fetch_add(1, Ordering::Relaxed));
+        if let Some(job) = next {
+            let seen = read(job, None);
+            if !job.tall_only {
+                let again = Job { scale: job.scale * FAINT_SCALE, ..*job };
+                shared.again.lock().unwrap().push((again, seen));
+            }
+        } else {
+            let Some((job, seen)) = shared.again.lock().unwrap().pop() else {
+                break;
+            };
+            read(&job, Some(&seen));
+        }
         let done = shared.finished.fetch_add(1, Ordering::Relaxed) + 1;
-        let _ = out.send(ReadEvent::Progress { done, total: shared.jobs.len() });
+        let _ = out.send(ReadEvent::Progress { done, total: 2 * shared.jobs.len() - 1 });
     }
 }
 
@@ -276,6 +339,7 @@ pub fn read_all(
                 jobs: plan(frame.width as i32, frame.height as i32, pointer_y, &cfg),
                 frame: &frame,
                 next: AtomicUsize::new(0),
+                again: Mutex::new(Vec::new()),
                 finished: AtomicUsize::new(0),
                 stop: &stop,
                 dir,

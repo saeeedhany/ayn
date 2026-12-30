@@ -98,7 +98,7 @@ mod tests {
     }
 
     #[test]
-    fn edits_like_dmenu() {
+    fn editing_keys_work() {
         use Edit::*;
         assert_eq!(after("git log", vec![Backspace]), ("git lo".into(), 6));
         assert_eq!(after("git log  ", vec![DeleteWord]), ("git ".into(), 4));

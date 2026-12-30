@@ -26,21 +26,16 @@ pub fn color(value: &str) -> Option<[u8; 3]> {
     Some([part(0)?, part(2)?, part(4)?])
 }
 
-impl Style {
-    pub fn from_resources(resources: &str) -> Self {
-        let mut style = Self::default();
-        for (key, value) in resources.lines().filter_map(|l| l.split_once(':')) {
-            let slot = match key.trim() {
-                "dmenu.background" => &mut style.background,
-                "dmenu.foreground" => &mut style.foreground,
-                "dmenu.bordercolor" => &mut style.border,
-                "dwm.accentcolor" => &mut style.accent,
-                _ => continue,
-            };
-            *slot = color(value.trim()).unwrap_or(*slot);
-        }
-        style
-    }
+pub fn is_resource(name: &str) -> bool {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '*' | '_' | '-');
+    name.contains(['.', '*']) && name.chars().all(allowed)
+}
+
+pub fn resolve(value: &str, resources: &str) -> Option<[u8; 3]> {
+    color(value).or_else(|| {
+        let mut entries = resources.lines().filter_map(|l| l.split_once(':'));
+        color(entries.find(|(name, _)| name.trim() == value)?.1.trim())
+    })
 }
 
 pub fn dpi(resources: &str, height: u16, millimeters: u16) -> f32 {
@@ -98,11 +93,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn follows_xresources() {
-        let text = "dmenu.background:\t#1c2023\ndmenu.foreground:\tnonsense\nXft.dpi:\t120\n";
-        let style = Style::from_resources(text);
-        assert_eq!(style.background, [0x1c, 0x20, 0x23]);
-        assert_eq!(style.foreground, Style::default().foreground);
+    fn reads_colors_and_resources() {
+        let text = "bar.background:\t#1c2023\nbar.foreground:\tnonsense\nXft.dpi:\t120\n";
+        assert_eq!(resolve("#010203", text), Some([1, 2, 3]));
+        assert_eq!(resolve("bar.background", text), Some([0x1c, 0x20, 0x23]));
+        assert_eq!(resolve("bar.foreground", text), None);
+        assert_eq!(resolve("bar.missing", text), None);
         assert_eq!(dpi(text, 1080, 285), 120.0);
         assert_eq!(dpi("", 1080, 285).round(), 96.0);
     }

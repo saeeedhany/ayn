@@ -7,8 +7,6 @@ glint \- find any word on the screen
 .SH DESCRIPTION
 Glint freezes the screen, reads the text on it and marks every place that
 matches what you type, in any program and also inside images.
-It looks and types like
-.BR dmenu (1).
 Bind it to a key in your window manager or hotkey program.
 .SH OPTIONS
 Every option can also be written in the config file as
@@ -56,7 +54,9 @@ Border thickness.
 .TQ
 .BI \-\-accent " color"
 Colors, written as
-.IR #rrggbb .
+.I #rrggbb
+or as the name of an Xresources entry, such as
+.IR st.color3 .
 The accent is the color of the marks.
 .TP
 .BI \-\-match " mark"
@@ -84,22 +84,22 @@ Close after this long without typing.
 .TQ
 .BR \-v ", " \-\-version
 .SH KEYS
-The editing keys of dmenu work: Ctrl with a, b, d, e, f, h, u, w and y, the
-arrows, Home, End, Backspace and Delete.
+The arrows, Home, End, Backspace and Delete work as usual.
+Ctrl+Left and Ctrl+Right move by a word.
+Ctrl+A and Ctrl+E jump to the ends, Ctrl+B and Ctrl+F move by a letter.
+Ctrl+W deletes a word, Ctrl+U deletes back to the start, Ctrl+H and Ctrl+D
+delete a letter.
+Ctrl+Y pastes the selected text, Ctrl+Shift+Y the clipboard.
 Escape, Return or a mouse click closes.
 .SH FILES
 .TP
 .I ~/.config/glint/config
 Settings.
 Flags win over this file.
-Colors missing from both come from
-.IR dmenu.background ", " dmenu.foreground ", " dmenu.bordercolor " and " dwm.accentcolor
-in Xresources.
 .TP
 .I ~/.local/share/glint/tessdata
 Language data searched before the system folders.
 .SH EXIT STATUS
 0 after a normal close, 1 if it could not open, 2 for a bad option.
 .SH SEE ALSO
-.BR dmenu (1),
 .BR tesseract (1)

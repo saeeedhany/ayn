@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::style::{Style, color};
+use crate::style::{Style, color, is_resource, resolve};
 
 pub const OPTIONS: &str = "\
       --font LIST            fonts, best first, separated by commas
@@ -11,7 +11,7 @@ pub const OPTIONS: &str = "\
       --gap PIXELS           space at the sides
       --offset PIXELS        space above or below the bar
       --border PIXELS        border thickness
-      --background COLOR     #rrggbb
+      --background COLOR     #rrggbb, or the name of an Xresources entry
       --foreground COLOR
       --border-color COLOR
       --accent COLOR         color of the marks
@@ -53,10 +53,10 @@ pub struct Config {
     pub gap: i32,
     pub offset: i32,
     pub border: i32,
-    pub background: Option<[u8; 3]>,
-    pub foreground: Option<[u8; 3]>,
-    pub border_color: Option<[u8; 3]>,
-    pub accent: Option<[u8; 3]>,
+    pub background: Option<String>,
+    pub foreground: Option<String>,
+    pub border_color: Option<String>,
+    pub accent: Option<String>,
     pub exact: Mark,
     pub near: Option<Mark>,
     pub count: bool,
@@ -124,8 +124,12 @@ fn mark(value: &str) -> Result<Mark, String> {
     }
 }
 
-fn paint(value: &str) -> Result<Option<[u8; 3]>, String> {
-    color(value).map(Some).ok_or("expected a color like #1c2023".into())
+fn paint(value: &str) -> Result<Option<String>, String> {
+    if color(value).is_some() || is_resource(value) {
+        Ok(Some(value.into()))
+    } else {
+        Err("expected a color like #1c2023 or an Xresources name".into())
+    }
 }
 
 fn font(value: &str) -> Result<FontSpec, String> {
@@ -224,12 +228,15 @@ impl Config {
     }
 
     pub fn style(&self, resources: &str) -> Style {
-        let base = Style::from_resources(resources);
+        let base = Style::default();
+        let pick = |set: &Option<String>, otherwise| {
+            set.as_ref().and_then(|v| resolve(v, resources)).unwrap_or(otherwise)
+        };
         Style {
-            background: self.background.unwrap_or(base.background),
-            foreground: self.foreground.unwrap_or(base.foreground),
-            border: self.border_color.unwrap_or(base.border),
-            accent: self.accent.unwrap_or(base.accent),
+            background: pick(&self.background, base.background),
+            foreground: pick(&self.foreground, base.foreground),
+            border: pick(&self.border_color, base.border),
+            accent: pick(&self.accent, base.accent),
         }
     }
 }
@@ -320,6 +327,11 @@ mod tests {
         assert!(c.fonts[1].embolden);
         assert!(c.bottom && c.side == Side::Center);
         assert_eq!(c.style("").accent, [1, 2, 3]);
+        let c = read("accent = my.color\nborder-color = red");
+        assert_eq!(c.style("my.color: #040506").accent, [4, 5, 6]);
+        assert_eq!(c.style(""), Style::default());
+        assert_eq!(c.problems.len(), 1);
+        let c = read("font = 0xProto Nerd Font:size=11, Kawkab Mono:weight=80:embolden=yes\nposition = bottom-center\nnear = off\nlanguages = eng, rus\nidle = 0");
         assert_eq!((c.near, c.idle), (None, None));
         assert_eq!(c.languages, ["eng", "rus"]);
     }

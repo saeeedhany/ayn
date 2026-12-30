@@ -17,7 +17,7 @@ Press a hotkey, type a word, and see every place it appears on the screen light 
 ## Not goals
 
 1. Clicking, copying or jumping to a match.
-2. Finding text that is scrolled away, covered, or on another dwm tag.
+2. Finding text that is scrolled away, covered, or on another workspace.
 3. Wayland support.
 4. Search history or screen history.
 
@@ -29,7 +29,7 @@ Press a hotkey, type a word, and see every place it appears on the screen light 
 
 ## Constraints
 
-The target is Arch Linux with dwm on Xorg, picom, sxhkd and one 1920x1080 display. Tesseract 5.5.6 is installed with English and Arabic.
+The target is Linux with X11 and Tesseract 5.
 
 Measured on the real screen with the Tesseract command line, about 500 words:
 
@@ -47,25 +47,18 @@ Asking apps for their text through the accessibility system was ruled out: many 
 
 ## Experience
 
-Revised after first use: it should look and behave like dmenu, plain and calm.
+Plain and calm.
 
-```
-                                 +------------------------+
-                                 | commit|              2 |
-                                 +------------------------+
-   $ git [commit] -m      undo a [commit]
-```
-
-1. The bar looks like dmenu. Its font, place, size, border, marks and languages are settings, and unset colors come from Xresources.
+1. A plain one line bar. Its font, place, size, border, colors, marks and languages are settings.
 2. The screen keeps its normal look. There is no dimming, glow, animation or progress line.
-3. Exact matches get a flat fill in the dwm accent color. Near matches get a thin outline.
+3. Exact matches get a flat fill in the accent color. Near matches get a thin outline.
 4. The count sits on the right. A problem, such as a missing language, is written there instead.
 5. The bar opens on the monitor in use, and moves to the other edge only when it would hide a match.
-6. Typing and editing use the dmenu keys. Esc, Enter or a click closes.
+6. The usual line editing keys work. Esc, Enter or a click closes.
 
 ## Settings
 
-Order, strongest first: flags, `~/.config/glint/config`, Xresources for colors, built in defaults. A mistake in the file is reported with its line number and does not stop Glint. A mistake in a flag does.
+Order, strongest first: flags, `~/.config/glint/config`, built in defaults. A color can name an Xresources entry. A mistake in the file is reported with its line number and does not stop Glint. A mistake in a flag does.
 
 A file was chosen over a compiled `config.h` so nobody has to rebuild, and over flags alone so hotkey lines stay short.
 
@@ -83,7 +76,7 @@ One Rust binary with five parts, each testable alone:
 1. **capture**: takes the screen into shared memory through X11.
 2. **reader**: prepares tiles and runs Tesseract through its library, with one engine per worker thread. It emits letters with their positions.
 3. **matcher**: pure logic. Takes letters and a query, returns rectangles.
-4. **overlay**: a fullscreen X11 window that draws the frozen capture, the marks and the bar. It needs no transparency from picom and is not managed by dwm.
+4. **overlay**: a fullscreen X11 window that draws the frozen capture, the marks and the bar. It needs no compositor and is not managed by the window manager.
 5. **app**: connects the parts through channels and owns startup and shutdown.
 
 Flow: capture, show the overlay, read tiles in parallel, send each result to the matcher, redraw only what changed.
@@ -134,7 +127,7 @@ If target 3 is missed, report the numbers and decide together before adding comp
 
 ## Setup
 
-One entry in the sxhkd config. The hotkey is Super+Shift+F, because Super+F is the floating layout in dwm. The existing config is backed up before the change.
+The user binds `glint` to a key in their window manager or hotkey program.
 
 ## Left to the builder
 

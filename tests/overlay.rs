@@ -179,7 +179,7 @@ fn typing_highlights_and_editing_updates() {
 }
 
 #[test]
-fn edits_like_dmenu() {
+fn editing_keys_work() {
     let desk = Desk::new(&words(), "us");
     let child = desk.launch();
     desk.keys(&["type", "foo arborx"]);

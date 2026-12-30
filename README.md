@@ -1,13 +1,6 @@
 # Glint
 
-Find any word on your screen. Press a hotkey, type, and every visible match is marked, in any program, including text inside images. It looks and types like dmenu.
-
-```
-                                 +------------------------+
-                                 | commit|              2 |
-                                 +------------------------+
-   $ git [commit] -m      undo a [commit]
-```
+Find any word on your screen. Press a hotkey, type, and every visible match is marked, in any program, including text inside images.
 
 It runs on X11 and reads any language Tesseract supports. Nothing runs in the background.
 
@@ -37,7 +30,7 @@ super + shift + f
 ## Use
 
 1. Type to search. Part of a word is enough, and case is ignored.
-2. The dmenu editing keys work, such as Ctrl+W, Ctrl+U, Ctrl+A, Ctrl+E and Ctrl+Y.
+2. Ctrl+W deletes a word, Ctrl+U clears back to the start, Ctrl+A and Ctrl+E jump to the ends, and Ctrl+Y pastes the selected text.
 3. Esc, Enter or a mouse click closes.
 
 A filled mark is an exact match. An outline is a near match, one letter away from what you typed. The number on the right is the count.
@@ -54,7 +47,7 @@ accent = #c8ad6e
 languages = eng deu
 ```
 
-Every setting is also a flag, for example `glint --position bottom`, and flags win over the file. Colors you do not set come from the `dmenu.*` and `dwm.accentcolor` entries in Xresources. See `man glint`.
+Every setting is also a flag, for example `glint --position bottom`, and flags win over the file. A color can also be the name of an Xresources entry, such as `accent = st.color3`, so it follows your theme. See `man glint`.
 
 ## Languages
 

@@ -14,8 +14,8 @@
 #offset = 0
 #border = 0
 
-# Colors not set here come from dmenu.background, dmenu.foreground,
-# dmenu.bordercolor and dwm.accentcolor in Xresources, if present.
+# Each color is #rrggbb, or the name of an Xresources entry to follow.
+# For example: accent = st.color3
 #background = #222222
 #foreground = #bbbbbb
 #border-color = #444444

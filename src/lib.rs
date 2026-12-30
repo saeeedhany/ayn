@@ -1,4 +1,7 @@
 pub mod matcher;
+pub mod reader;
+pub mod tess;
+pub mod text;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
@@ -85,4 +88,19 @@ pub struct Frame {
     pub width: u32,
     pub height: u32,
     pub bgrx: Vec<u8>,
+}
+
+impl Frame {
+    pub fn filled(width: u32, height: u32, rgb: [u8; 3]) -> Self {
+        let pixel = [rgb[2], rgb[1], rgb[0], 255];
+        Self {
+            width,
+            height,
+            bgrx: pixel.repeat((width * height) as usize),
+        }
+    }
+
+    pub fn bounds(&self) -> Rect {
+        Rect::new(0, 0, self.width as i32, self.height as i32)
+    }
 }

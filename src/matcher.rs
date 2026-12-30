@@ -98,7 +98,21 @@ pub fn find(lines: &[Line], query: &str) -> Vec<Match> {
             search_line(line, &query, &mut out);
         }
     }
-    out
+    drop_overlapping(out)
+}
+
+fn drop_overlapping(mut found: Vec<Match>) -> Vec<Match> {
+    found.sort_by_key(|m| (m.near, m.rect.y));
+    let mut kept: Vec<Match> = Vec::with_capacity(found.len());
+    for m in found {
+        let same = |k: &Match| {
+            2 * k.rect.intersect(&m.rect).area() > k.rect.area().min(m.rect.area())
+        };
+        if !kept.iter().any(same) {
+            kept.push(m);
+        }
+    }
+    kept
 }
 
 #[cfg(test)]
@@ -182,6 +196,15 @@ mod tests {
     }
 
     #[test]
+    fn same_place_counts_once() {
+        let mut shifted = line("commlt");
+        for g in &mut shifted.glyphs {
+            g.rect.y += 2;
+        }
+        assert_eq!(find(&[shifted, line("commit")], "commit"), vec![exact(0, 60)]);
+    }
+
+    #[test]
     fn blank_query() {
         assert!(hit("a b c", "").is_empty());
         assert!(hit("a b c", "   ").is_empty());
@@ -191,7 +214,13 @@ mod tests {
     #[test]
     fn large_input_is_fast() {
         let lines: Vec<Line> = (0..500)
-            .map(|_| line("some words that fill up a line of text with commlt"))
+            .map(|row| {
+                let mut l = line("some words that fill up a line of text with commlt");
+                for g in &mut l.glyphs {
+                    g.rect.y = row * 20;
+                }
+                l
+            })
             .collect();
         let t = std::time::Instant::now();
         assert_eq!(find(&lines, "commit").len(), 500);

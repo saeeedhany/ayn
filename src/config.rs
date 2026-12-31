@@ -20,6 +20,7 @@ pub const OPTIONS: &str = "\
       --regex yes|no         start with patterns on, Ctrl+R turns them on and off
       --count yes|no         show how many matches there are
       --avoid yes|no         move the bar when it would hide a match
+      --windows yes|no       let Ctrl+O search the other windows
       --languages LIST       Tesseract languages, main one first
       --idle SECONDS         close after this long without typing, 0 for never";
 
@@ -63,6 +64,7 @@ pub struct Config {
     pub regex: bool,
     pub count: bool,
     pub avoid: bool,
+    pub windows: bool,
     pub languages: Vec<String>,
     pub idle: Option<Duration>,
     pub problems: Vec<String>,
@@ -91,6 +93,7 @@ impl Default for Config {
             regex: false,
             count: true,
             avoid: true,
+            windows: true,
             languages: vec!["eng".into()],
             idle: Some(Duration::from_secs(120)),
             problems: Vec::new(),
@@ -195,6 +198,7 @@ impl Config {
             "regex" => self.regex = yes(value)?,
             "count" => self.count = yes(value)?,
             "avoid" => self.avoid = yes(value)?,
+            "windows" => self.windows = yes(value)?,
             "languages" => {
                 let names: Vec<String> = value
                     .split(|c: char| c.is_whitespace() || c == ',' || c == '+')

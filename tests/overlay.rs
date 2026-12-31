@@ -623,3 +623,21 @@ fn without_a_compositor_only_the_screen_is_searched() {
     assert!(ends(child).success());
     assert_eq!(desk.asked_for(), None);
 }
+
+#[test]
+fn searching_other_windows_can_be_turned_off() {
+    let desk = Desk::new(&words(), "us");
+    let garden = screen(&[("garden", 18.0, 600, 400)], false);
+    let other = desk.window(&garden, FAR, false);
+    desk.compose();
+    desk.manage(&[other]);
+    let child = desk.ayn().args(["--windows", "no"]).spawn().unwrap();
+    wait_for(|| desk.is_open().then_some(()));
+    desk.keys(&["type", "garden"]);
+    desk.keys(&["key", "ctrl+o"]);
+    sleep(Duration::from_millis(1500));
+    assert!(!row_is_chosen(&desk));
+    desk.keys(&["key", "Return"]);
+    assert!(ends(child).success());
+    assert_eq!(desk.asked_for(), None);
+}

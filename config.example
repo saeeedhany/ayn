@@ -33,6 +33,9 @@
 # Move the bar to the other edge when it would hide a match.
 #avoid = yes
 
+# Let Ctrl+O search the other windows. With no, Ayn never reads them.
+#windows = yes
+
 # Tesseract languages, main one first. Each needs its language data.
 #languages = eng
 

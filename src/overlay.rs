@@ -24,12 +24,13 @@ use crate::clipboard;
 use crate::config::Config;
 use crate::input::{Edit, Input};
 use crate::matcher::{Query, copy, search};
+use crate::others::Others;
 use crate::reader::{ReadEvent, ReaderConfig, read_all};
-use crate::scene::{List, Scene};
+use crate::scene::Scene;
 use crate::shm::Shm;
 use crate::style::dpi;
 use crate::text::TextRenderer;
-use crate::windows::{Other, OtherEvent, go_to, read_others};
+use crate::windows::go_to;
 use crate::{Line, Rect};
 
 const GRAB_PATIENCE: Duration = Duration::from_millis(300);
@@ -259,96 +260,6 @@ fn wait(conn: &XCBConnection, timeout: i32) {
 }
 
 #[derive(Default)]
-struct Others {
-    shown: bool,
-    events: Option<Receiver<OtherEvent>>,
-    windows: Vec<Other>,
-    total: Option<usize>,
-    read: usize,
-    finished: bool,
-    problem: Option<&'static str>,
-    chosen: Option<u32>,
-}
-
-impl Others {
-    fn is_reading(&self) -> bool {
-        self.events.is_some() && !self.finished
-    }
-
-    fn matching(&self, query: &Query) -> Vec<(&Other, usize)> {
-        let count = |w: &Other| search(&w.lines, query).iter().filter(|h| !h.found.near).count();
-        self.windows.iter().map(|w| (w, count(w))).filter(|(_, n)| *n > 0).collect()
-    }
-
-    fn status(&self, blank: bool, any: bool) -> Option<String> {
-        if let Some(problem) = self.problem {
-            return Some(problem.into());
-        }
-        if !self.finished {
-            let far = self.total.map(|t| format!("  {}/{t}", self.read)).unwrap_or_default();
-            return Some(format!("reading other windows{far}"));
-        }
-        match self.windows.len() {
-            0 => Some("no other windows".into()),
-            _ if any => None,
-            1 if blank => Some("type to search 1 other window".into()),
-            n if blank => Some(format!("type to search {n} other windows")),
-            _ => Some("not in the other windows".into()),
-        }
-    }
-
-    fn list(&mut self, query: &Query, blank: bool) -> List {
-        let found = self.matching(query);
-        let chosen = found.iter().position(|(w, _)| Some(w.id) == self.chosen).unwrap_or(0);
-        let id = found.get(chosen).map(|(w, _)| w.id);
-        let status = self.status(blank, !found.is_empty());
-        let rows = found.iter().map(|(w, n)| (w.name.clone(), *n)).collect();
-        self.chosen = id;
-        List { rows, chosen, status }
-    }
-
-    fn choose(&mut self, query: &Query, back: bool) {
-        let ids: Vec<u32> = self.matching(query).iter().map(|(w, _)| w.id).collect();
-        let Some(at) = ids.iter().position(|id| Some(*id) == self.chosen) else {
-            return;
-        };
-        let step = if back { ids.len() - 1 } else { 1 };
-        self.chosen = Some(ids[(at + step) % ids.len()]);
-    }
-
-    fn drain(&mut self) -> bool {
-        let Some(events) = self.events.as_ref().filter(|_| !self.finished) else {
-            return false;
-        };
-        let mut changed = false;
-        loop {
-            match events.try_recv() {
-                Ok(OtherEvent::Total(total)) => self.total = Some(total),
-                Ok(OtherEvent::Window(window)) => self.windows.push(window),
-                Ok(OtherEvent::Read) => self.read += 1,
-                Ok(OtherEvent::NoCompositor) => {
-                    self.problem = Some("searching other windows needs a compositor, such as picom");
-                }
-                Err(TryRecvError::Disconnected) => {
-                    self.finished = true;
-                    if self.problem.is_none() && self.total.is_none_or(|t| t > self.windows.len()) {
-                        let some = !self.windows.is_empty();
-                        self.problem = Some(if some {
-                            "some windows could not be read"
-                        } else {
-                            "the other windows could not be read"
-                        });
-                    }
-                    return true;
-                }
-                Err(TryRecvError::Empty) => return changed,
-            }
-            changed = true;
-        }
-    }
-}
-
-#[derive(Default)]
 struct Start {
     text: Zeroizing<String>,
     regex: Option<bool>,
@@ -572,6 +483,7 @@ fn open(config: Config, start: Start) -> Result<Option<Start>, OverlayError> {
     let text = text.join().ok().filter(TextRenderer::has_fonts).ok_or(OverlayError::Fonts)?;
     let style = config.style(&resources);
     let idle = config.idle;
+    let windows = config.windows;
     let regex = start.regex.unwrap_or(config.regex);
     let reader = ReaderConfig { langs: config.languages.clone(), ..Default::default() };
     let mut session = Session {
@@ -625,7 +537,8 @@ fn open(config: Config, start: Start) -> Result<Option<Start>, OverlayError> {
                             open = false;
                         }
                         Key::Pattern => session.switch(),
-                        Key::Others => session.show_others(),
+                        Key::Others if windows => session.show_others(),
+                        Key::Others => {}
                         Key::Choose { back } => session.choose(back),
                         Key::Edit(edit) => session.edit(edit),
                         Key::Paste { clipboard } => {
@@ -652,8 +565,8 @@ fn open(config: Config, start: Start) -> Result<Option<Start>, OverlayError> {
         if reading {
             reading = session.drain(&events);
         }
-        if !reading && session.others.shown && session.others.events.is_none() {
-            session.others.events = Some(read_others(id, reader.clone(), stop.clone()));
+        if !reading {
+            session.others.start(id, &reader, &stop);
         }
         if session.others.drain() {
             session.refresh();
@@ -688,7 +601,7 @@ fn open(config: Config, start: Start) -> Result<Option<Start>, OverlayError> {
         }
         None => None,
     };
-    let others = session.others.events.take();
+    let others = std::mem::take(&mut session.others);
     if !clicks {
         conn.ungrab_keyboard(CURRENT_TIME)?;
     }
@@ -712,6 +625,6 @@ fn open(config: Config, start: Start) -> Result<Option<Start>, OverlayError> {
     }
     let deadline = Instant::now() + LINGER;
     while events.recv_deadline(deadline).is_ok_and(|e| !matches!(e, ReadEvent::Done)) {}
-    while others.as_ref().is_some_and(|o| o.recv_deadline(deadline).is_ok()) {}
+    others.wait(deadline);
     if sent { Ok(None) } else { Err(OverlayError::Copy) }
 }

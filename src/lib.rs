@@ -6,6 +6,7 @@ mod fit;
 pub mod input;
 mod level;
 pub mod matcher;
+mod others;
 pub mod overlay;
 pub mod reader;
 pub mod scene;

@@ -64,7 +64,7 @@ Each match stays within one line, and there are no near matches. Set `regex = ye
 
 Ctrl+O also reads the windows you cannot see, on other desktops or behind other windows, and lists the ones that have your word. Tab moves through the list, and Enter goes to that window with the word marked.
 
-This needs a compositor such as picom, and a window manager that keeps hidden windows open and switches when a program like Ayn asks it to. Minimized windows are not read.
+This needs a compositor such as picom, and a window manager that keeps hidden windows open and switches when a program like Ayn asks it to. Minimized windows are not read. Set `windows = no` to turn this off.
 
 ## Settings
 

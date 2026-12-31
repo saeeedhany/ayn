@@ -14,6 +14,7 @@ const CONTRAST: f32 = 60.0;
 pub struct Scene {
     frame: Arc<Frame>,
     canvas: Frame,
+    transparent: bool,
     text: TextRenderer,
     config: Config,
     style: Style,
@@ -80,10 +81,33 @@ impl Scene {
     pub fn new(
         frame: Arc<Frame>,
         monitor: Rect,
+        text: TextRenderer,
+        config: Config,
+        style: Style,
+        dpi: f32,
+    ) -> Self {
+        Self::build(frame, monitor, text, config, style, dpi, false)
+    }
+
+    pub fn new_transparent(
+        frame: Arc<Frame>,
+        monitor: Rect,
+        text: TextRenderer,
+        config: Config,
+        style: Style,
+        dpi: f32,
+    ) -> Self {
+        Self::build(frame, monitor, text, config, style, dpi, true)
+    }
+
+    fn build(
+        frame: Arc<Frame>,
+        monitor: Rect,
         mut text: TextRenderer,
         config: Config,
         style: Style,
         dpi: f32,
+        transparent: bool,
     ) -> Self {
         let size = text.points() * dpi / 72.0;
         let font_height = text.font_height(size);
@@ -91,16 +115,25 @@ impl Scene {
         let canvas = Frame {
             width: frame.width,
             height: frame.height,
-            bgrx: frame.bgrx.clone(),
+            bgrx: if transparent {
+                vec![0u8; frame.bgrx.len()]
+            } else {
+                frame.bgrx.clone()
+            },
         };
         let mut scene = Self {
             home,
             away: place(&config, &monitor, font_height + 2, !config.bottom),
             bar: home,
-            damage: vec![frame.bounds()],
+            damage: if transparent {
+                Vec::new()
+            } else {
+                vec![frame.bounds()]
+            },
             notices: config.problems.clone(),
             frame,
             canvas,
+            transparent,
             text,
             config,
             style,
@@ -117,6 +150,35 @@ impl Scene {
         scene.pattern = scene.config.regex.then_some(true);
         scene.draw_bar(&Input::default());
         scene
+    }
+
+    pub fn bar_outer(&self) -> Rect {
+        self.bar.grow(self.config.border).intersect(&self.frame.bounds())
+    }
+
+    pub fn reset_frame(&mut self, frame: Arc<Frame>, monitor: Rect, dpi: f32) {
+        self.frame = frame;
+        self.monitor = monitor;
+        self.size = self.text.points() * dpi / 72.0;
+        self.font_height = self.text.font_height(self.size);
+        self.home = place(&self.config, &monitor, self.font_height + 2, self.config.bottom);
+        self.away = place(&self.config, &monitor, self.font_height + 2, !self.config.bottom);
+        self.bar = self.home;
+        self.canvas.width = self.frame.width;
+        self.canvas.height = self.frame.height;
+        if self.canvas.bgrx.len() != self.frame.bgrx.len() {
+            self.canvas.bgrx.resize(self.frame.bgrx.len(), 0);
+        }
+        if self.transparent {
+            self.canvas.bgrx.fill(0);
+        } else {
+            self.canvas.bgrx.copy_from_slice(&self.frame.bgrx);
+        }
+        self.matches.clear();
+        self.chosen = None;
+        self.panel = Rect::default();
+        self.damage.clear();
+        self.draw_bar(&Input::default());
     }
 
     pub fn pixels(&self) -> &Frame {
@@ -233,7 +295,11 @@ impl Scene {
         let area = self.mark(area);
         for y in area.y..area.bottom() {
             let span = self.span(y, &area);
-            self.canvas.bgrx[span.clone()].copy_from_slice(&self.frame.bgrx[span]);
+            if self.transparent {
+                self.canvas.bgrx[span].fill(0);
+            } else {
+                self.canvas.bgrx[span.clone()].copy_from_slice(&self.frame.bgrx[span]);
+            }
         }
     }
 
@@ -273,6 +339,30 @@ impl Scene {
 
     fn fill_match(&mut self, area: Rect) {
         let accent = self.style.accent;
+        if self.transparent {
+            let a = 0x5cu16;
+            let px = [
+                ((accent[2] as u16 * a) / 255) as u8,
+                ((accent[1] as u16 * a) / 255) as u8,
+                ((accent[0] as u16 * a) / 255) as u8,
+                a as u8,
+            ];
+            for y in area.y..area.bottom() {
+                let span = self.span(y, &area);
+                for dst in self.canvas.bgrx[span].as_chunks_mut::<4>().0 {
+                    *dst = px;
+                }
+            }
+            let r = area;
+            let sides = [
+                Rect::new(r.x, r.y, r.w, 1),
+                Rect::new(r.x, r.bottom() - 1, r.w, 1),
+                Rect::new(r.x, r.y, 1, r.h),
+                Rect::new(r.right() - 1, r.y, 1, r.h),
+            ];
+            sides.iter().for_each(|s| self.canvas.fill(s, accent));
+            return;
+        }
         let edges = [area.y, area.bottom() - 1];
         let mut around: Vec<f32> = edges
             .iter()
@@ -560,5 +650,45 @@ mod tests {
         let mut s = Scene::new(frame, Rect::new(0, 0, 30, 20), text, config, Style::default(), 96.0);
         s.add_notice("problem".into());
         s.update(&typed("abc"), vec![hit(-5, 10, false), hit(500, 500, false)]);
+    }
+
+    #[test]
+    fn transparent_scene_keeps_outside_pixels_clear_and_bar_opaque() {
+        let frame = Arc::new(Frame::filled(800, 600, [200; 3]));
+        let mut config = Config::default();
+        config.set("position", "top-right").unwrap();
+        config.set("border", "1").unwrap();
+        let text = TextRenderer::new(&config.fonts);
+        let mut s = Scene::new_transparent(frame, Rect::new(0, 0, 800, 600), text, config, Style::default(), 96.0);
+        let px = |s: &Scene, x: i32, y: i32| {
+            let i = (y as usize * s.pixels().width as usize + x as usize) * 4;
+            [s.pixels().bgrx[i], s.pixels().bgrx[i + 1], s.pixels().bgrx[i + 2], s.pixels().bgrx[i + 3]]
+        };
+        assert_eq!(px(&s, 400, 300), [0, 0, 0, 0]);
+        assert_eq!(px(&s, s.bar.x + 2, s.bar.y + 2)[3], 255);
+        s.update(&typed("ab"), vec![hit(100, 100, false)]);
+        // Match border is opaque accent, interior is translucent premultiplied accent
+        assert_eq!(px(&s, 98, 110)[3], 255);
+        assert_eq!(px(&s, 130, 110)[3], 0x5c);
+        // Removing match clears it back to transparent
+        s.update(&typed("abc"), vec![]);
+        assert_eq!(px(&s, 98, 110), [0, 0, 0, 0]);
+        assert_eq!(px(&s, 130, 110), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn reset_frame_reuses_scene_and_clears_matches() {
+        let frame = Arc::new(Frame::filled(800, 600, [200; 3]));
+        let mut config = Config::default();
+        config.set("position", "top-right").unwrap();
+        let text = TextRenderer::new(&config.fonts);
+        let mut s = Scene::new_transparent(frame, Rect::new(0, 0, 800, 600), text, config, Style::default(), 96.0);
+        s.update(&typed("ab"), vec![hit(100, 100, false)]);
+        let next = Arc::new(Frame::filled(800, 600, [40; 3]));
+        s.reset_frame(next, Rect::new(0, 0, 800, 600), 96.0);
+        assert!(s.chosen().is_none());
+        assert!(s.matches.is_empty());
+        let i = (110 * 800 + 130) * 4;
+        assert_eq!(&s.pixels().bgrx[i..i + 4], &[0, 0, 0, 0]);
     }
 }

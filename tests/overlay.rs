@@ -1,3 +1,5 @@
+#![cfg(feature = "x11")]
+
 mod common;
 
 use std::fs;
@@ -50,7 +52,7 @@ impl Desk {
         let (conn, root) = (&self.conn, &self.root);
         let id = conn.generate_id().unwrap();
         conn.create_window(
-            COPY_DEPTH_FROM_PARENT as u8,
+            COPY_DEPTH_FROM_PARENT,
             id,
             root.root,
             x,
@@ -113,7 +115,7 @@ impl Desk {
 
     fn command(&self, program: &str) -> Command {
         let mut command = Command::new(program);
-        command.env("DISPLAY", &self.name).stderr(Stdio::null());
+        command.env("DISPLAY", &self.name).env_remove("WAYLAND_DISPLAY").stderr(Stdio::null());
         command
     }
 
@@ -479,7 +481,7 @@ fn a_screen_locker_takes_over() {
     let child = desk.launch();
     let id = desk.conn.generate_id().unwrap();
     let look = CreateWindowAux::new().override_redirect(1);
-    let (depth, class) = (COPY_DEPTH_FROM_PARENT as u8, WindowClass::INPUT_OUTPUT);
+    let (depth, class) = (COPY_DEPTH_FROM_PARENT, WindowClass::INPUT_OUTPUT);
     let root = &desk.root;
     desk.conn
         .create_window(depth, id, root.root, 0, 0, 1920, 1080, 0, class, root.root_visual, &look)

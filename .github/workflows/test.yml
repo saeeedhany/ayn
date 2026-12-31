@@ -23,6 +23,15 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install
         run: ./install.sh
+      - name: Check feature builds
+        run: |
+          cargo check --locked --no-default-features --features x11
+          cargo check --locked --no-default-features --features wayland
+          cargo check --locked --all-targets
+          cargo test --locked --no-default-features --features x11 --lib
+          cargo test --locked --no-default-features --features wayland --lib
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Unit tests
         run: cargo test --locked --lib
       - name: Reading and desktop tests

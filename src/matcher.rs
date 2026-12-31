@@ -104,7 +104,7 @@ impl Letters {
     fn hit(&self, lines: &[Line], line: usize, span: Range<usize>, near: bool) -> Option<Hit> {
         let mut inked = span.filter(|i| self.chars[*i] != ' ').map(|i| self.owner[i]);
         let first = inked.next()?;
-        let last = inked.last().unwrap_or(first);
+        let last = inked.next_back().unwrap_or(first);
         let Line { glyphs, rect: whole } = &lines[line];
         let rect = glyphs[first..=last].iter().fold(Rect::default(), |r, g| r.union(&g.rect));
         let tall = Rect::new(rect.x, whole.y, rect.w, whole.h).union(&rect);

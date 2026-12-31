@@ -1,16 +1,26 @@
+#[cfg(feature = "wayland")]
+pub mod memfd;
+
+#[cfg(feature = "x11")]
 use std::{io, ptr, slice};
 
+#[cfg(feature = "x11")]
 use x11rb::connection::Connection;
+#[cfg(feature = "x11")]
 use x11rb::errors::ReplyOrIdError;
+#[cfg(feature = "x11")]
 use x11rb::protocol::shm::{self, ConnectionExt as _};
+#[cfg(feature = "x11")]
 use zeroize::Zeroize;
 
+#[cfg(feature = "x11")]
 pub struct Shm {
     pub seg: shm::Seg,
     data: *mut u8,
     len: usize,
 }
 
+#[cfg(feature = "x11")]
 impl Shm {
     pub fn new(conn: &impl Connection, len: usize) -> Result<Self, ReplyOrIdError> {
         let seg = conn.generate_id()?;
@@ -41,10 +51,12 @@ impl Shm {
     }
 }
 
+#[cfg(feature = "x11")]
 fn io_error() -> ReplyOrIdError {
     ReplyOrIdError::ConnectionError(io::Error::last_os_error().into())
 }
 
+#[cfg(feature = "x11")]
 impl Drop for Shm {
     fn drop(&mut self) {
         self.bytes().zeroize();

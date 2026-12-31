@@ -7,9 +7,27 @@ use crossbeam_channel::{Receiver, TryRecvError};
 use crate::matcher::{Query, search};
 use crate::reader::ReaderConfig;
 use crate::scene::List;
+#[cfg(feature = "x11")]
 use crate::windows::{Other, OtherEvent, read_others};
 
+#[cfg(not(feature = "x11"))]
+pub struct Other {
+    pub id: u32,
+    pub name: String,
+    pub lines: Vec<crate::Line>,
+}
+
+#[cfg(not(feature = "x11"))]
+#[allow(dead_code)]
+pub enum OtherEvent {
+    Total(usize),
+    Window(Other),
+    Read,
+    NoCompositor,
+}
+
 #[derive(Default)]
+#[cfg_attr(not(feature = "x11"), allow(dead_code))]
 pub struct Others {
     pub shown: bool,
     events: Option<Receiver<OtherEvent>>,
@@ -21,6 +39,7 @@ pub struct Others {
     pub chosen: Option<u32>,
 }
 
+#[cfg_attr(not(feature = "x11"), allow(dead_code))]
 impl Others {
     pub fn is_reading(&self) -> bool {
         self.events.is_some() && !self.finished
@@ -97,11 +116,16 @@ impl Others {
             changed = true;
         }
     }
+
+    #[cfg(feature = "x11")]
     pub fn start(&mut self, own: u32, cfg: &ReaderConfig, stop: &Arc<AtomicBool>) {
         if self.shown && self.events.is_none() {
             self.events = Some(read_others(own, cfg.clone(), stop.clone()));
         }
     }
+
+    #[cfg(not(feature = "x11"))]
+    pub fn start(&mut self, _own: u32, _cfg: &ReaderConfig, _stop: &Arc<AtomicBool>) {}
 
     pub fn wait(&self, deadline: Instant) {
         while self.events.as_ref().is_some_and(|e| e.recv_deadline(deadline).is_ok()) {}

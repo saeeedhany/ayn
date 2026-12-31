@@ -88,7 +88,7 @@ Copied text is the one thing that stays. A small helper that never sees the scre
 ## Limits
 
 1. It finds only what is visible, and the picture is frozen while Ayn is open.
-2. Very small or barely visible text can be misread. Light text in a tight badge is often missed, and so are a few short Arabic phrases.
+2. Very small or barely visible text can be misread. A few words in tight badges and a few short Arabic phrases are missed.
 3. It closes when a screen locker starts, or after two minutes without typing.
 4. Wayland is not supported.
 

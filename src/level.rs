@@ -1,5 +1,6 @@
 use zeroize::Zeroizing;
 
+use crate::badge::badges;
 use crate::{Frame, Rect};
 
 const CELL: usize = 4;
@@ -106,6 +107,11 @@ fn backgrounds(cells: &[Cell], grid: &Grid) -> Zeroizing<Vec<[Color; 2]>> {
     Zeroizing::new((0..cells.len()).map(colors).collect())
 }
 
+fn contrast(p: &[u8; 4], back: Color) -> f32 {
+    let apart = |c: usize| (p[c] as f32 - back[c] as f32).powi(2);
+    ((apart(0) + apart(1) + apart(2)) / 3.0).sqrt()
+}
+
 pub fn level(frame: &Frame, area: Rect) -> Zeroizing<Vec<f32>> {
     let (w, h) = (area.w as usize, area.h as usize);
     let grid = Grid { columns: w.div_ceil(CELL), rows: h.div_ceil(CELL) };
@@ -127,16 +133,27 @@ pub fn level(frame: &Frame, area: Rect) -> Zeroizing<Vec<f32>> {
     for y in 0..h {
         for (x, p) in row(y).iter().enumerate() {
             let i = y / CELL * grid.columns + x / CELL;
-            let contrast = base[i]
-                .map(|b| {
-                    let apart = |c: usize| (p[c] as f32 - b[c] as f32).powi(2);
-                    ((apart(0) + apart(1) + apart(2)) / 3.0).sqrt()
-                })
-                .into_iter()
-                .fold(f32::MAX, f32::min);
-            peak[i] = peak[i].max(contrast);
-            out.push(contrast);
+            let [main, beside] = base[i];
+            out.push(contrast(p, main).min(contrast(p, beside)));
         }
+    }
+    for badge in badges(w, h, row) {
+        let (left, right) = (badge.from.saturating_sub(1), (badge.to + 1).min(w));
+        let (top, bottom) = (badge.rows[0].y, badge.rows[badge.rows.len() - 1].y);
+        for y in top.saturating_sub(1)..(bottom + 2).min(h) {
+            out[y * w..][left..right].fill(0.0);
+        }
+        for line in &badge.rows {
+            let pixels = &row(line.y)[line.from..line.to];
+            let [b, g, r, _] = row(line.y)[line.inside];
+            for (v, p) in out[line.y * w + line.from..].iter_mut().zip(pixels) {
+                *v = contrast(p, [b, g, r]);
+            }
+        }
+    }
+    for (at, v) in out.iter().enumerate() {
+        let i = at / w / CELL * grid.columns + at % w / CELL;
+        peak[i] = peak[i].max(*v);
     }
     let strongest: Vec<f32> = (0..peak.len())
         .map(|i| grid.around(i, CONTRAST).fold(FAINTEST, |t, o| t.max(peak[o])))
@@ -180,6 +197,23 @@ mod tests {
         assert!(at(&v, 20, 50) > 250.0 && at(&v, 60, 50) > 250.0);
         assert!(at(&v, 46, 50) > 250.0);
         assert!(at(&v, 90, 50) < 5.0);
+    }
+
+    #[test]
+    fn a_tight_badge_leaves_only_its_letters() {
+        for (page, badge) in [([23, 17, 13], [246, 111, 31]), ([255; 3], [54, 134, 35])] {
+            let mut frame = Frame::filled(200, 100, page);
+            frame.fill(&Rect::new(41, 30, 60, 14), badge);
+            frame.fill(&Rect::new(44, 31, 2, 12), [255; 3]);
+            frame.fill(&Rect::new(96, 31, 2, 12), [255; 3]);
+            let v = level(&frame, frame.bounds());
+            for y in 20..54 {
+                for x in 30..112 {
+                    let ink = (31..43).contains(&y) && [44, 45, 96, 97].contains(&x);
+                    assert_eq!(at(&v, x, y) < 128.0, ink, "{x} {y}");
+                }
+            }
+        }
     }
 
     #[test]

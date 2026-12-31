@@ -4,9 +4,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use common::{renderer, screen};
+use ayn::config::FontSpec;
 use ayn::matcher::find;
 use ayn::reader::{ReadEvent, ReaderConfig, read_all};
 use ayn::tess::{Engine, EngineError};
+use ayn::text::TextRenderer;
 use ayn::{Frame, Line, Rect};
 
 fn read(frame: Frame, cfg: ReaderConfig) -> (Vec<Line>, Vec<String>) {
@@ -156,6 +158,37 @@ fn reads_pale_text_on_colored_buttons() {
         };
         assert_eq!(places.iter().filter(hits).count(), places.len(), "{word} {found:?}");
         assert_eq!(found.len(), places.len(), "{word}");
+    }
+}
+
+#[test]
+fn reads_light_text_in_tight_badges() {
+    let words = ["passing", "Closed", "commit", "license"];
+    let colors = [[54, 134, 35], [246, 111, 31], [51, 54, 218], [85, 85, 85]];
+    let mut text = TextRenderer::new(&[FontSpec {
+        pattern: "Noto Sans".into(),
+        points: None,
+        embolden: false,
+    }]);
+    let mut frame = Frame::filled(1000, 300, [23, 17, 13]);
+    let mut places = Vec::new();
+    for (i, back) in colors.iter().enumerate() {
+        for (j, word) in words.iter().enumerate() {
+            let raster = text.raster(word, 12.0);
+            let at = Rect::new(41 + 230 * j as i32, 30 + 61 * i as i32, raster.width, raster.height);
+            frame.fill(&at.grow(1), *back);
+            let all = frame.bounds();
+            frame.blend(&raster, at.x, at.y, [255; 3], &all);
+            places.push((word, at));
+        }
+    }
+    let (lines, _) = read(frame, small());
+    for (word, at) in places {
+        let hits = find(&lines, word)
+            .iter()
+            .filter(|m| !m.near && at.grow(3).intersect(&m.rect) == m.rect)
+            .count();
+        assert_eq!(hits, 1, "{word} {at:?}");
     }
 }
 

@@ -1,3 +1,4 @@
+mod badge;
 pub mod capture;
 pub mod clipboard;
 pub mod config;

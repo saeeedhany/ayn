@@ -12,15 +12,18 @@ use x11rb::protocol::Event;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shm::ConnectionExt as _;
 use x11rb::protocol::xproto::*;
+use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
 use x11rb::{COPY_DEPTH_FROM_PARENT, CURRENT_TIME, NONE};
 use xkbcommon::xkb::{self, Keysym};
+use zeroize::Zeroizing;
 
 use crate::capture::{CaptureError, capture};
+use crate::clipboard;
 use crate::config::Config;
 use crate::input::{Edit, Input};
-use crate::matcher::find;
+use crate::matcher::{Query, copy, search};
 use crate::reader::{ReadEvent, ReaderConfig, read_all};
 use crate::scene::Scene;
 use crate::shm::Shm;
@@ -32,6 +35,7 @@ const GRAB_PATIENCE: Duration = Duration::from_millis(300);
 const HOLD_LIMIT: Duration = Duration::from_secs(5);
 const READ_POLL: i32 = 15;
 const LINGER: Duration = Duration::from_secs(2);
+const RELEASE_LIMIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub enum OverlayError {
@@ -39,6 +43,7 @@ pub enum OverlayError {
     KeyboardBusy,
     Keyboard,
     Fonts,
+    Copy,
     Capture(CaptureError),
     X11(String),
 }
@@ -50,6 +55,7 @@ impl fmt::Display for OverlayError {
             Self::KeyboardBusy => write!(f, "another program is holding the keyboard"),
             Self::Keyboard => write!(f, "the keyboard layout could not be read"),
             Self::Fonts => write!(f, "the fonts could not be loaded"),
+            Self::Copy => write!(f, "the text could not be copied"),
             Self::Capture(e) => write!(f, "{e}"),
             Self::X11(e) => write!(f, "display error: {e}"),
         }
@@ -76,7 +82,9 @@ struct Keyboard {
 
 enum Key {
     Close,
-    Go,
+    Go { click: bool },
+    Copy { line: bool },
+    Pattern,
     Choose { back: bool },
     Edit(Edit),
     Paste { clipboard: bool },
@@ -110,7 +118,7 @@ impl Keyboard {
         let key = self.state.key_get_one_sym(code);
         match key {
             Keysym::Escape => return Key::Close,
-            Keysym::Return | Keysym::KP_Enter => return Key::Go,
+            Keysym::Return | Keysym::KP_Enter => return Key::Go { click: ctrl },
             Keysym::Tab | Keysym::KP_Tab => return Key::Choose { back: shift },
             Keysym::ISO_Left_Tab | Keysym::Up | Keysym::KP_Up => {
                 return Key::Choose { back: true };
@@ -143,8 +151,10 @@ impl Keyboard {
                 Some('y') if ctrl => Key::Paste { clipboard: shift },
                 Some('j' | 'n') if ctrl => Key::Choose { back: false },
                 Some('k' | 'p') if ctrl => Key::Choose { back: true },
-                Some('m') if ctrl => Key::Go,
-                Some('c' | 'g' | '[') if ctrl => Key::Close,
+                Some('m') if ctrl => Key::Go { click: false },
+                Some('c') if ctrl => Key::Copy { line: shift },
+                Some('r') if ctrl => Key::Pattern,
+                Some('g' | '[') if ctrl => Key::Close,
                 Some('b') => Key::Edit(Edit::WordLeft),
                 Some('f') => Key::Edit(Edit::WordRight),
                 _ => Key::Other,
@@ -248,16 +258,42 @@ struct Session {
     scene: Scene,
     lines: Vec<Line>,
     input: Input,
+    query: Query,
+    regex: bool,
 }
 
 impl Session {
     fn refresh(&mut self) {
-        self.scene.update(&self.input, find(&self.lines, self.input.text()));
+        let hits = search(&self.lines, &self.query);
+        self.scene.update(&self.input, hits.iter().map(|h| h.found).collect());
+    }
+
+    fn ask(&mut self) {
+        let text = self.input.text();
+        let query = if self.regex { Query::pattern(text) } else { Some(Query::words(text)) };
+        self.scene.set_pattern(self.regex.then_some(query.is_some()));
+        if let Some(query) = query {
+            self.query = query;
+        }
+        self.refresh();
     }
 
     fn edit(&mut self, edit: Edit) {
         self.input.apply(edit);
-        self.refresh();
+        self.ask();
+    }
+
+    fn switch(&mut self) {
+        self.regex = !self.regex;
+        self.query = Query::words("");
+        self.ask();
+    }
+
+    fn copied(&self, line: bool) -> Option<Zeroizing<String>> {
+        let chosen = self.scene.chosen()?;
+        let hits = search(&self.lines, &self.query);
+        let hit = hits.iter().find(|h| h.found.rect == chosen)?;
+        Some(copy(&self.lines, hit, line))
     }
 
     fn drain(&mut self, events: &Receiver<ReadEvent>) -> bool {
@@ -284,6 +320,24 @@ impl Session {
         }
         true
     }
+}
+
+fn click(conn: &XCBConnection, root: u32) -> Result<(), OverlayError> {
+    let start = Instant::now();
+    while conn.query_keymap()?.reply()?.keys.iter().any(|k| *k != 0) {
+        if start.elapsed() > RELEASE_LIMIT {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    conn.ungrab_keyboard(CURRENT_TIME)?;
+    let map = conn.get_pointer_mapping()?.reply()?.map;
+    let left = map.iter().position(|b| *b == 1).map_or(1, |i| i as u8 + 1);
+    for kind in [BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT] {
+        conn.xtest_fake_input(kind, left, 0, root, 0, 0, 0)?;
+    }
+    conn.sync()?;
+    Ok(())
 }
 
 fn pasted(conn: &XCBConnection, window: u32, property: u32) -> Result<String, OverlayError> {
@@ -383,11 +437,14 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     let text = text.join().ok().filter(TextRenderer::has_fonts).ok_or(OverlayError::Fonts)?;
     let style = config.style(&resources);
     let idle = config.idle;
+    let regex = config.regex;
     let reader = ReaderConfig { langs: config.languages.clone(), ..Default::default() };
     let mut session = Session {
         scene: Scene::new(frame.clone(), monitor, text, config, style, dpi),
         lines: Vec::new(),
         input: Input::default(),
+        query: Query::words(""),
+        regex,
     };
     let areas = session.scene.take_damage();
     window.open(&session.scene, &areas)?;
@@ -401,6 +458,8 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     let mut touched = Instant::now();
     let mut waiting = None;
     let mut target = None;
+    let mut clicks = false;
+    let mut copied = None;
     while open {
         while let Some(event) = waiting.take().map_or_else(|| conn.poll_for_event(), |e| Ok(Some(e)))? {
             match event {
@@ -408,10 +467,16 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
                     touched = Instant::now();
                     match keyboard.press(&e) {
                         Key::Close => open = false,
-                        Key::Go => {
+                        Key::Go { click } => {
                             target = session.scene.chosen();
+                            clicks = click && target.is_some();
                             open = false;
                         }
+                        Key::Copy { line } => {
+                            copied = session.copied(line);
+                            open = false;
+                        }
+                        Key::Pattern => session.switch(),
                         Key::Choose { back } => session.scene.choose(&session.input, back),
                         Key::Edit(edit) => session.edit(edit),
                         Key::Paste { clipboard } => {
@@ -455,7 +520,9 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     }
 
     stop.store(true, Ordering::Relaxed);
-    conn.ungrab_keyboard(CURRENT_TIME)?;
+    if !clicks {
+        conn.ungrab_keyboard(CURRENT_TIME)?;
+    }
     conn.destroy_window(id)?;
     if let Some(r) = target {
         let (x, y) = ((r.x + r.w / 2) as i16, (r.y + r.h / 2) as i16);
@@ -465,7 +532,13 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     conn.sync()?;
     drop(session);
     drop(window);
+    let sent = copied.is_none_or(|text| clipboard::give(&text).is_ok());
+    if clicks {
+        click(&conn, root)?;
+        conn.ungrab_keyboard(CURRENT_TIME)?;
+        conn.sync()?;
+    }
     let deadline = Instant::now() + LINGER;
     while events.recv_deadline(deadline).is_ok_and(|e| !matches!(e, ReadEvent::Done)) {}
-    Ok(())
+    if sent { Ok(()) } else { Err(OverlayError::Copy) }
 }

@@ -32,11 +32,20 @@ Then bind `ayn` to a key. For sxhkd:
     type            search, part of a word is enough
     Tab             next match, Shift+Tab goes back
     Enter           move the pointer to the match, ready to click
+    Ctrl+Enter      move there and click
+    Ctrl+C          copy the match, Ctrl+Shift+C copies its whole line
+    Ctrl+R          turn patterns on and off
     Esc             close
 
 The arrow keys move between matches too, and a click closes. Ctrl+W, Ctrl+U, Ctrl+A and Ctrl+E edit the text as in a terminal, and Ctrl+Y pastes the selected text.
 
 A filled mark is an exact match. An outline is a near match, one letter away from what you typed. Once you choose a match, only that one stays filled, and the count shows where you are, like 2/8.
+
+**Patterns.** Ctrl+R searches with regular expressions, and `.*` shows next to the count while they are on. Each match stays within one line, and there are no near matches.
+
+    https?://\S+              every link
+    \d+\.\d+\.\d+\.\d+        every IP address
+    error|failed              either word
 
 ## Settings
 
@@ -60,7 +69,9 @@ Settings go in `~/.config/ayn/config`. Every line is optional.
 
 Ayn sees the screen only while it is open. It has no network code, writes nothing to disk and turns off core dumps.
 
-It wipes its own copies of the screen and the text when it closes. Tesseract keeps some buffers that Ayn cannot wipe. The system takes those back when the process ends, at most about two seconds later.
+It wipes its own copies of the screen and the text when it closes. Tesseract and the pattern search keep some memory that Ayn cannot wipe. The system takes those back when the process ends, at most about two seconds later.
+
+Copied text is the one thing that stays. A small helper that never sees the screen holds it for pasting, and ends when you copy something else. If you use a clipboard manager, it can keep the text too.
 
 ## Limits
 

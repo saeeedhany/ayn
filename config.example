@@ -27,6 +27,9 @@
 #near = outline
 #count = yes
 
+# Start with patterns (regular expressions) on. Ctrl+R turns them on and off.
+#regex = no
+
 # Move the bar to the other edge when it would hide a match.
 #avoid = yes
 

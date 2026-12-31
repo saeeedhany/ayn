@@ -1,4 +1,5 @@
 pub mod capture;
+pub mod clipboard;
 pub mod config;
 mod fit;
 pub mod input;

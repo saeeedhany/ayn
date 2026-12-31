@@ -1,6 +1,6 @@
 [package]
 name = "ayn"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Find any word on the screen"
 license = "MIT"
@@ -12,12 +12,10 @@ default-run = "ayn"
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
 crossbeam-channel = "0.5"
 libc = "0.2"
-x11rb = { version = "0.14", features = ["allow-unsafe-code", "randr", "shm", "xkb"] }
+regex = { version = "1.13", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
+x11rb = { version = "0.14", features = ["allow-unsafe-code", "randr", "shm", "xkb", "xtest"] }
 xkbcommon = { version = "0.9", default-features = false, features = ["x11"] }
 zeroize = "1.9"
-
-[dev-dependencies]
-x11rb = { version = "0.14", features = ["xtest"] }
 
 [profile.release]
 lto = "fat"

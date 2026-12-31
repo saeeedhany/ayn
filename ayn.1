@@ -1,4 +1,4 @@
-.TH AYN 1 "December 2026" "ayn 0.2.0"
+.TH AYN 1 "December 2026" "ayn 0.3.0"
 .SH NAME
 ayn \- find any word on the screen
 .SH SYNOPSIS
@@ -66,6 +66,11 @@ The accent is the color of the marks.
 The mark for words one letter away from what you typed, or
 .IR off .
 .TP
+.BI \-\-regex " yes|no"
+Start with patterns on.
+See
+.BR PATTERNS .
+.TP
 .BI \-\-count " yes|no"
 Show how many matches there are.
 .TP
@@ -93,7 +98,19 @@ Ctrl+Y pastes the selected text, Ctrl+Shift+Y the clipboard.
 Tab, Down, Ctrl+J and Ctrl+N choose the next match.
 Shift+Tab, Up, Ctrl+K and Ctrl+P choose the previous one.
 Return moves the mouse pointer to the chosen match and closes.
-Escape or a mouse click closes, and so does Return when nothing is chosen.
+Ctrl+Return also clicks there, once the keys are released.
+Ctrl+C copies the chosen match and closes, Ctrl+Shift+C copies its whole line.
+Ctrl+R turns patterns on and off.
+Escape or a mouse click closes, and so do Return and Ctrl+C when nothing is chosen.
+.SH PATTERNS
+While patterns are on,
+.I .*
+shows in the bar and the text is a regular expression in the syntax of the Rust
+regex library, without lookaround, backreferences or scripts such as \ep{Arabic}.
+Upper and lower case match each other, unless the pattern starts with
+.IR (?\-i) .
+A match stays within one line, and there are no near matches.
+While a pattern is unfinished the last marks stay and the count is hidden.
 .SH FILES
 .TP
 .I ~/.config/ayn/config

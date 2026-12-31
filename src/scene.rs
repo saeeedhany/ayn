@@ -23,6 +23,7 @@ pub struct Scene {
     chosen: Option<Match>,
     notices: Vec<String>,
     finished: bool,
+    pattern: Option<bool>,
     damage: Vec<Rect>,
 }
 
@@ -102,7 +103,9 @@ impl Scene {
             matches: Vec::new(),
             chosen: None,
             finished: false,
+            pattern: None,
         };
+        scene.pattern = scene.config.regex.then_some(true);
         scene.draw_bar(&Input::default());
         scene
     }
@@ -123,6 +126,10 @@ impl Scene {
 
     pub fn finish(&mut self) {
         self.finished = true;
+    }
+
+    pub fn set_pattern(&mut self, pattern: Option<bool>) {
+        self.pattern = pattern;
     }
 
     pub fn take_damage(&mut self) -> Vec<Rect> {
@@ -277,7 +284,8 @@ impl Scene {
         let blank = input.text().trim().is_empty();
         let known = !self.matches.is_empty() || (self.finished && self.notices.is_empty());
         let mut right = self.notices.clone();
-        if self.config.count && !blank && known {
+        right.extend(self.pattern.map(|_| ".*".to_string()));
+        if self.config.count && !blank && known && self.pattern != Some(false) {
             let total = self.matches.len();
             let at = self.chosen.and_then(|c| {
                 reading_order(&self.matches).iter().position(|m| *m == c)
@@ -337,6 +345,21 @@ mod tests {
         let i = (y as usize * scene.pixels().width as usize + x as usize) * 4;
         let p = &scene.pixels().bgrx[i..i + 3];
         [p[2], p[1], p[0]]
+    }
+
+    #[test]
+    fn the_bar_shows_when_patterns_are_on() {
+        let mut s = scene();
+        let bar = s.bar();
+        let mut look = |pattern| {
+            s.set_pattern(pattern);
+            s.update(&typed("ab"), vec![hit(100, 100, false)]);
+            let row = |y| s.span(y, &bar);
+            (bar.y..bar.bottom()).flat_map(|y| s.canvas.bgrx[row(y)].to_vec()).collect::<Vec<u8>>()
+        };
+        let [off, on, unfinished] = [None, Some(true), Some(false)].map(&mut look);
+        assert!(off != on && on != unfinished && off != unfinished);
+        assert!(look(None) == off);
     }
 
     #[test]

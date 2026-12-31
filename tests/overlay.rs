@@ -10,6 +10,7 @@ use common::screen;
 use ayn::{Frame, Rect};
 use ayn::capture::capture;
 use x11rb::connection::Connection;
+use x11rb::protocol::Event;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::wrapper::ConnectionExt as _;
@@ -233,6 +234,120 @@ fn the_pointer_stays_without_a_choice_or_after_escape() {
         assert!(ends(child).success());
         assert_eq!(pointer(&desk), (20, 900));
     }
+}
+
+fn clipboard(desk: &Desk) -> Option<String> {
+    let conn = &desk.conn;
+    let atom = |n: &[u8]| conn.intern_atom(false, n).unwrap().reply().unwrap().atom;
+    let (from, kind) = (atom(b"CLIPBOARD"), atom(b"UTF8_STRING"));
+    let id = conn.generate_id().unwrap();
+    let (class, look) = (WindowClass::INPUT_ONLY, CreateWindowAux::new());
+    conn.create_window(0, id, desk.root.root, 0, 0, 1, 1, 0, class, 0, &look).unwrap();
+    conn.convert_selection(id, from, kind, kind, CURRENT_TIME).unwrap();
+    conn.flush().unwrap();
+    let property = wait_for(|| match conn.poll_for_event().unwrap() {
+        Some(Event::SelectionNotify(e)) if e.requestor == id => Some(e.property),
+        _ => None,
+    });
+    if property == 0 {
+        return None;
+    }
+    let reply = conn.get_property(true, id, property, kind, 0, 1024).unwrap().reply().unwrap();
+    Some(String::from_utf8(reply.value).unwrap())
+}
+
+#[test]
+fn a_choice_can_be_copied() {
+    let frame = screen(&[("The harbor at night", 18.0, 300, 500)], false);
+    for (keys, copied) in [
+        (&["Tab", "ctrl+c"][..], Some("harb")),
+        (&["Tab", "ctrl+shift+c"], Some("The harbor at night")),
+        (&["ctrl+c"], None),
+    ] {
+        let desk = Desk::new(&frame, "us");
+        let child = desk.launch();
+        desk.keys(&["type", "HARB"]);
+        wait_for(|| desk.is_lit((335, 500)).then_some(()));
+        desk.keys(&[&["key"], keys].concat());
+        assert!(ends(child).success());
+        assert_eq!(clipboard(&desk).as_deref(), copied, "{keys:?}");
+        assert!(desk.keyboard_is_free());
+    }
+}
+
+#[test]
+fn the_copy_is_let_go_when_something_else_is_copied() {
+    let desk = Desk::new(&words(), "us");
+    for word in ["harbor", "window"] {
+        let child = desk.launch();
+        desk.keys(&["type", word]);
+        let at = if word == "harbor" { HARBOR } else { WINDOW };
+        wait_for(|| desk.is_lit(at).then_some(()));
+        desk.keys(&["key", "Tab", "ctrl+c"]);
+        assert!(ends(child).success());
+        assert_eq!(clipboard(&desk).as_deref(), Some(word));
+    }
+    let conn = &desk.conn;
+    let atom = conn.intern_atom(false, b"CLIPBOARD").unwrap().reply().unwrap().atom;
+    let holder = conn.get_selection_owner(atom).unwrap().reply().unwrap().owner;
+    let alive = || conn.get_window_attributes(holder).unwrap().reply().is_ok();
+    assert!(alive());
+    conn.set_selection_owner(0u32, atom, CURRENT_TIME).unwrap();
+    wait_for(|| (!alive()).then_some(()));
+}
+
+fn clicked(desk: &Desk) -> Option<ButtonPressEvent> {
+    std::iter::from_fn(|| desk.conn.poll_for_event().unwrap()).find_map(|e| match e {
+        Event::ButtonPress(e) => Some(e),
+        _ => None,
+    })
+}
+
+#[test]
+fn ctrl_enter_clicks_once_the_keys_are_up() {
+    let desk = Desk::new(&words(), "us");
+    let below = desk.conn.query_tree(desk.root.root).unwrap().reply().unwrap().children[0];
+    let look = ChangeWindowAttributesAux::new().event_mask(EventMask::BUTTON_PRESS);
+    desk.conn.change_window_attributes(below, &look).unwrap();
+    desk.conn.sync().unwrap();
+    let child = desk.launch();
+    desk.keys(&["type", "window"]);
+    wait_for(|| desk.is_lit(WINDOW).then_some(()));
+    desk.keys(&["key", "Tab"]);
+    let (ctrl, enter) = (37, 36);
+    desk.raw_key(2, ctrl);
+    desk.raw_key(2, enter);
+    wait_for(|| (!desk.is_open()).then_some(()));
+    sleep(Duration::from_millis(300));
+    assert!(clicked(&desk).is_none());
+    desk.raw_key(3, enter);
+    desk.raw_key(3, ctrl);
+    let click = wait_for(|| clicked(&desk));
+    assert_eq!((click.detail, u16::from(click.state)), (1, 0));
+    assert!(is_over((click.root_x.into(), click.root_y.into()), WINDOW));
+    assert!(ends(child).success());
+    assert!(desk.keyboard_is_free());
+}
+
+#[test]
+fn patterns_turn_on_and_off() {
+    let desk = Desk::new(&words(), "us");
+    let child = desk.launch();
+    desk.keys(&["type", r"h\w+r"]);
+    sleep(Duration::from_millis(1500));
+    assert!(!desk.is_lit(HARBOR));
+    desk.keys(&["key", "ctrl+r"]);
+    wait_for(|| desk.is_lit(HARBOR).then_some(()));
+    assert!(!desk.is_lit(WINDOW));
+    desk.keys(&["type", "|("]);
+    sleep(Duration::from_millis(200));
+    assert!(desk.is_lit(HARBOR));
+    desk.keys(&["type", "wind)"]);
+    wait_for(|| desk.is_lit(WINDOW).then_some(()));
+    desk.keys(&["key", "ctrl+r"]);
+    wait_for(|| (!desk.is_lit(HARBOR) && !desk.is_lit(WINDOW)).then_some(()));
+    desk.keys(&["key", "Escape"]);
+    assert!(ends(child).success());
 }
 
 #[test]

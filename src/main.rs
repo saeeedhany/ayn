@@ -1,3 +1,4 @@
+use ayn::clipboard::{HOLD, hold};
 use ayn::config::{OPTIONS, Start, start};
 use ayn::overlay::run;
 
@@ -15,6 +16,9 @@ fn exit(code: i32) -> ! {
 
 fn main() {
     keep_memory_private();
+    if std::env::args().nth(1).as_deref() == Some(HOLD) {
+        exit(hold().is_err().into());
+    }
     let config = match start(std::env::args().skip(1)) {
         Ok(Start::Open(config)) => config,
         Ok(Start::Help) => {

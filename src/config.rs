@@ -17,6 +17,7 @@ pub const OPTIONS: &str = "\
       --accent COLOR         color of the marks
       --match MARK           fill, outline or underline
       --near MARK            the same, or off
+      --regex yes|no         start with patterns on, Ctrl+R turns them on and off
       --count yes|no         show how many matches there are
       --avoid yes|no         move the bar when it would hide a match
       --languages LIST       Tesseract languages, main one first
@@ -59,6 +60,7 @@ pub struct Config {
     pub accent: Option<String>,
     pub exact: Mark,
     pub near: Option<Mark>,
+    pub regex: bool,
     pub count: bool,
     pub avoid: bool,
     pub languages: Vec<String>,
@@ -86,6 +88,7 @@ impl Default for Config {
             accent: None,
             exact: Mark::Fill,
             near: Some(Mark::Outline),
+            regex: false,
             count: true,
             avoid: true,
             languages: vec!["eng".into()],
@@ -189,6 +192,7 @@ impl Config {
             "match" => self.exact = mark(value)?,
             "near" if value == "off" => self.near = None,
             "near" => self.near = Some(mark(value)?),
+            "regex" => self.regex = yes(value)?,
             "count" => self.count = yes(value)?,
             "avoid" => self.avoid = yes(value)?,
             "languages" => {

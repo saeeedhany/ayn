@@ -1,4 +1,5 @@
 use std::io::{self, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use x11rb::connection::Connection;
@@ -12,6 +13,7 @@ pub const HOLD: &str = "--hold-clipboard";
 
 pub fn give(text: &str) -> io::Result<()> {
     let mut child = Command::new("/proc/self/exe")
+        .arg0("ayn")
         .arg(HOLD)
         .current_dir("/")
         .stdin(Stdio::piped())
@@ -25,7 +27,10 @@ pub fn give(text: &str) -> io::Result<()> {
 pub fn hold() -> Result<(), Box<dyn std::error::Error>> {
     let mut text = Zeroizing::new(Vec::with_capacity(1 << 16));
     io::stdin().take(1 << 16).read_to_end(&mut text)?;
-    unsafe { libc::setsid() };
+    unsafe {
+        libc::setsid();
+        libc::prctl(libc::PR_SET_NAME, c"ayn".as_ptr(), 0, 0, 0);
+    }
     let (conn, number) = x11rb::connect(None)?;
     let root = conn.setup().roots[number].root;
     let atom = |name: &str| Ok::<_, x11rb::errors::ReplyError>(

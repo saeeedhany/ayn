@@ -8,7 +8,9 @@ Find any word on your screen. Press a key, type, and every place it appears ligh
 
 ![Typing license marks the word in a browser, a terminal and an editor. Tab moves to the link in the browser, Enter brings the pointer there, and a click opens it.](docs/demo.webp)
 
-It reads the screen the way you see it, so nothing needs to support it. It opens at once, starts finding words in about half a second, and leaves nothing running when it closes, apart from holding text you copied. The name is the Arabic word for eye, عين.
+It reads the screen the way you see it, so nothing needs to support it. It opens at once, starts finding words in about half a second, and leaves nothing running when it closes, apart from holding text you copied.
+
+The name is two Arabic words at once: عين, the eye that looks, and أين, the question "where?"
 
 ## Install
 

@@ -1,10 +1,14 @@
 # Ayn
 
+[![AUR version](https://img.shields.io/aur/version/ayn?label=aur&labelColor=23282c&color=c8ad6e)](https://aur.archlinux.org/packages/ayn)
+[![Tests](https://img.shields.io/github/actions/workflow/status/saeeedhany/ayn/test.yml?branch=main&label=tests&labelColor=23282c)](https://github.com/saeeedhany/ayn/actions/workflows/test.yml)
+[![License](https://img.shields.io/github/license/saeeedhany/ayn?label=license&labelColor=23282c&color=c8ad6e)](LICENSE)
+
 Find any word on your screen. Press a key, type, and every place it appears lights up, in any program and even inside pictures.
 
 ![Typing license marks the word in a browser, a terminal and an editor. Tab moves to the link in the browser, Enter brings the pointer there, and a click opens it.](docs/demo.webp)
 
-It reads the screen the way you see it, so nothing needs to support it. It opens at once, starts finding words in about half a second, and closes without leaving anything running. The name is the Arabic word for eye, عين.
+It reads the screen the way you see it, so nothing needs to support it. It opens at once, starts finding words in about half a second, and leaves nothing running when it closes, apart from holding text you copied. The name is the Arabic word for eye, عين.
 
 ## Install
 
@@ -24,7 +28,7 @@ This installs to `~/.local` and fetches the English language data. Set `PREFIX` 
 
 Then bind `ayn` to a key. For sxhkd:
 
-    super + shift + f
+    super + slash
         ayn
 
 ## Use
@@ -41,11 +45,17 @@ The arrow keys move between matches too, and a click closes. Ctrl+W, Ctrl+U, Ctr
 
 A filled mark is an exact match. An outline is a near match, one letter away from what you typed. Once you choose a match, only that one stays filled, and the count shows where you are, like 2/8.
 
-**Patterns.** Ctrl+R searches with regular expressions, and `.*` shows next to the count while they are on. Each match stays within one line, and there are no near matches.
+## Patterns
+
+Ctrl+R searches with regular expressions, and `.*` shows next to the count while they are on.
+
+![Typing a pattern marks every link in a browser and two terminals. Tab moves to one of them, Ctrl+C copies it, and it is pasted into a terminal.](docs/patterns.webp)
 
     https?://\S+              every link
     \d+\.\d+\.\d+\.\d+        every IP address
     error|failed              either word
+
+Each match stays within one line, and there are no near matches. Set `regex = yes` to start with patterns on.
 
 ## Settings
 

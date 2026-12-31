@@ -1,4 +1,4 @@
-.TH AYN 1 "December 2026" "ayn 0.3.1"
+.TH AYN 1 "December 2026" "ayn 0.4.0"
 .SH NAME
 ayn \- find any word on the screen
 .SH SYNOPSIS
@@ -101,6 +101,7 @@ Return moves the mouse pointer to the chosen match and closes.
 Ctrl+Return also clicks there, once the keys are released.
 Ctrl+C copies the chosen match and closes, Ctrl+Shift+C copies its whole line.
 Ctrl+R turns patterns on and off.
+Ctrl+O searches the other windows and shows or hides their list.
 Escape or a mouse click closes, and so do Return and Ctrl+C when nothing is chosen.
 .SH PATTERNS
 While patterns are on,
@@ -111,6 +112,16 @@ Upper and lower case match each other, unless the pattern starts with
 .IR (?\-i) .
 A match stays within one line, and there are no near matches.
 While a pattern is unfinished the last marks stay and the count is hidden.
+.SH OTHER WINDOWS
+Ctrl+O reads the windows that are on other desktops or behind other windows, and
+lists those with an exact match, with the number of matches in each.
+While the list is shown, the keys that choose a match choose a window instead, and
+Return goes to it and marks the matches there.
+Each line starts with the number of the desktop when the window manager gives one.
+This needs a compositor.
+Minimized windows are not read, and the window manager has to switch windows when it gets a
+.I _NET_ACTIVE_WINDOW
+message.
 .SH FILES
 .TP
 .I ~/.config/ayn/config

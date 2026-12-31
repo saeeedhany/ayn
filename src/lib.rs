@@ -13,6 +13,7 @@ pub mod shm;
 pub mod tess;
 pub mod style;
 pub mod text;
+pub mod windows;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {

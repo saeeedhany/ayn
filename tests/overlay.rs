@@ -11,6 +11,7 @@ use ayn::{Frame, Rect};
 use ayn::capture::capture;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
+use x11rb::protocol::composite::{ConnectionExt as _, Redirect};
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::wrapper::ConnectionExt as _;
@@ -38,19 +39,28 @@ impl Desk {
         let display = std::ffi::CString::new(name.clone()).unwrap();
         let conn = wait_for(|| XCBConnection::connect(Some(&display)).ok()).0;
         let root = conn.setup().roots[0].clone();
+        let desk = Self { server, name, conn, root };
+        desk.window(shown, 0, true);
+        let map = ["-layout", layout, "-option", "", "-option", "grp:alt_shift_toggle"];
+        assert!(desk.command("setxkbmap").args(map).status().unwrap().success());
+        desk
+    }
+
+    fn window(&self, shown: &Frame, x: i16, free: bool) -> u32 {
+        let (conn, root) = (&self.conn, &self.root);
         let id = conn.generate_id().unwrap();
         conn.create_window(
             COPY_DEPTH_FROM_PARENT as u8,
             id,
             root.root,
-            0,
+            x,
             0,
             1920,
             1080,
             0,
             WindowClass::INPUT_OUTPUT,
             root.root_visual,
-            &CreateWindowAux::new().override_redirect(1),
+            &CreateWindowAux::new().override_redirect(u32::from(free)),
         )
         .unwrap();
         let picture = conn.generate_id().unwrap();
@@ -66,10 +76,39 @@ impl Desk {
         conn.change_window_attributes(id, &look).unwrap();
         conn.map_window(id).unwrap();
         conn.sync().unwrap();
-        let desk = Self { server, name, conn, root };
-        let map = ["-layout", layout, "-option", "", "-option", "grp:alt_shift_toggle"];
-        assert!(desk.command("setxkbmap").args(map).status().unwrap().success());
-        desk
+        id
+    }
+
+    fn atom(&self, name: &str) -> u32 {
+        self.conn.intern_atom(false, name.as_bytes()).unwrap().reply().unwrap().atom
+    }
+
+    fn compose(&self) {
+        let (conn, root) = (&self.conn, self.root.root);
+        conn.composite_query_version(0, 4).unwrap().reply().unwrap();
+        conn.composite_redirect_subwindows(root, Redirect::AUTOMATIC).unwrap();
+        let owner = conn.generate_id().unwrap();
+        let (class, look) = (WindowClass::INPUT_ONLY, CreateWindowAux::new());
+        conn.create_window(0, owner, root, 0, 0, 1, 1, 0, class, 0, &look).unwrap();
+        conn.set_selection_owner(owner, self.atom("_NET_WM_CM_S0"), CURRENT_TIME).unwrap();
+        conn.sync().unwrap();
+    }
+
+    fn manage(&self, windows: &[u32]) {
+        let (conn, root) = (&self.conn, self.root.root);
+        let list = self.atom("_NET_CLIENT_LIST");
+        conn.change_property32(PropMode::REPLACE, root, list, AtomEnum::WINDOW, windows).unwrap();
+        let look = ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY);
+        conn.change_window_attributes(root, &look).unwrap();
+        conn.sync().unwrap();
+    }
+
+    fn asked_for(&self) -> Option<(u32, u32)> {
+        let kind = self.atom("_NET_ACTIVE_WINDOW");
+        std::iter::from_fn(|| self.conn.poll_for_event().unwrap()).find_map(|e| match e {
+            Event::ClientMessage(e) if e.type_ == kind => Some((e.window, e.data.as_data32()[0])),
+            _ => None,
+        })
     }
 
     fn command(&self, program: &str) -> Command {
@@ -510,4 +549,77 @@ fn closes_by_itself_when_idle() {
     let child = desk.ayn().args(["--idle", "1"]).spawn().unwrap();
     wait_for(|| desk.is_open().then_some(()));
     assert!(ends(child).success());
+}
+
+const FAR: i16 = -4000;
+
+fn row_is_chosen(desk: &Desk) -> bool {
+    (0..40).any(|y| desk.shows([0xd7, 0xa5, 0x4a], Rect::new(2, 22 + y, 4, 1)))
+}
+
+#[test]
+fn other_windows_are_searched_and_opened() {
+    let desk = Desk::new(&words(), "us");
+    let garden = screen(&[("garden", 18.0, 600, 400), ("silver garden", 18.0, 700, 800)], false);
+    let plain = desk.window(&words(), FAR, false);
+    let other = desk.window(&garden, FAR, false);
+    desk.compose();
+    desk.manage(&[plain, other]);
+    let child = desk.launch();
+    desk.keys(&["type", "garden"]);
+    desk.keys(&["key", "ctrl+o"]);
+    wait_for(|| row_is_chosen(&desk).then_some(()));
+    assert!(!desk.is_lit((600, 400)));
+    desk.keys(&["key", "Return"]);
+    let asked = wait_for(|| desk.asked_for());
+    assert_eq!(asked, (other, 2));
+    let show = ConfigureWindowAux::new().x(0).stack_mode(StackMode::ABOVE);
+    desk.conn.configure_window(other, &show).unwrap();
+    desk.conn.sync().unwrap();
+    wait_for(|| (desk.is_lit((600, 400)) && desk.is_lit((770, 800))).then_some(()));
+    assert!(!row_is_chosen(&desk));
+    desk.keys(&["key", "Escape"]);
+    assert!(ends(child).success());
+    assert!(desk.keyboard_is_free());
+}
+
+#[test]
+fn the_search_stays_when_the_window_does_not_come() {
+    let desk = Desk::new(&words(), "us");
+    let garden = screen(&[("garden harbor", 18.0, 600, 400)], false);
+    let other = desk.window(&garden, FAR, false);
+    desk.compose();
+    desk.manage(&[other]);
+    let child = desk.launch();
+    desk.keys(&["type", "harbor"]);
+    desk.keys(&["key", "ctrl+o"]);
+    wait_for(|| row_is_chosen(&desk).then_some(()));
+    desk.keys(&["key", "ctrl+o"]);
+    wait_for(|| (!row_is_chosen(&desk)).then_some(()));
+    assert!(desk.is_lit(HARBOR));
+    desk.keys(&["key", "ctrl+o", "Return"]);
+    assert_eq!(wait_for(|| desk.asked_for()), (other, 2));
+    sleep(Duration::from_millis(1300));
+    wait_for(|| (desk.is_open() && desk.is_lit(HARBOR)).then_some(()));
+    desk.keys(&["key", "Escape"]);
+    assert!(ends(child).success());
+}
+
+#[test]
+fn without_a_compositor_only_the_screen_is_searched() {
+    let desk = Desk::new(&words(), "us");
+    let garden = screen(&[("garden", 18.0, 600, 400)], false);
+    let other = desk.window(&garden, FAR, false);
+    desk.manage(&[other]);
+    let child = desk.launch();
+    desk.keys(&["type", "garden"]);
+    desk.keys(&["key", "ctrl+o"]);
+    wait_for(|| desk.shows([0xbb; 3], Rect::new(0, 26, 600, 16)).then_some(()));
+    sleep(Duration::from_millis(1500));
+    assert!(!row_is_chosen(&desk));
+    desk.keys(&["key", "Return"]);
+    assert!(desk.is_open());
+    desk.keys(&["key", "Escape"]);
+    assert!(ends(child).success());
+    assert_eq!(desk.asked_for(), None);
 }

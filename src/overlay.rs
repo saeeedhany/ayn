@@ -25,10 +25,11 @@ use crate::config::Config;
 use crate::input::{Edit, Input};
 use crate::matcher::{Query, copy, search};
 use crate::reader::{ReadEvent, ReaderConfig, read_all};
-use crate::scene::Scene;
+use crate::scene::{List, Scene};
 use crate::shm::Shm;
 use crate::style::dpi;
 use crate::text::TextRenderer;
+use crate::windows::{Other, OtherEvent, go_to, read_others};
 use crate::{Line, Rect};
 
 const GRAB_PATIENCE: Duration = Duration::from_millis(300);
@@ -36,6 +37,7 @@ const HOLD_LIMIT: Duration = Duration::from_secs(5);
 const READ_POLL: i32 = 15;
 const LINGER: Duration = Duration::from_secs(2);
 const RELEASE_LIMIT: Duration = Duration::from_secs(2);
+const REDRAW: Duration = Duration::from_millis(120);
 
 #[derive(Debug)]
 pub enum OverlayError {
@@ -85,6 +87,7 @@ enum Key {
     Go { click: bool },
     Copy { line: bool },
     Pattern,
+    Others,
     Choose { back: bool },
     Edit(Edit),
     Paste { clipboard: bool },
@@ -154,6 +157,7 @@ impl Keyboard {
                 Some('m') if ctrl => Key::Go { click: false },
                 Some('c') if ctrl => Key::Copy { line: shift },
                 Some('r') if ctrl => Key::Pattern,
+                Some('o') if ctrl => Key::Others,
                 Some('g' | '[') if ctrl => Key::Close,
                 Some('b') => Key::Edit(Edit::WordLeft),
                 Some('f') => Key::Edit(Edit::WordRight),
@@ -254,16 +258,117 @@ fn wait(conn: &XCBConnection, timeout: i32) {
     unsafe { libc::poll(&mut fd, 1, timeout) };
 }
 
+#[derive(Default)]
+struct Others {
+    shown: bool,
+    events: Option<Receiver<OtherEvent>>,
+    windows: Vec<Other>,
+    total: Option<usize>,
+    read: usize,
+    finished: bool,
+    problem: Option<&'static str>,
+    chosen: Option<u32>,
+}
+
+impl Others {
+    fn is_reading(&self) -> bool {
+        self.events.is_some() && !self.finished
+    }
+
+    fn matching(&self, query: &Query) -> Vec<(&Other, usize)> {
+        let count = |w: &Other| search(&w.lines, query).iter().filter(|h| !h.found.near).count();
+        self.windows.iter().map(|w| (w, count(w))).filter(|(_, n)| *n > 0).collect()
+    }
+
+    fn status(&self, blank: bool, any: bool) -> Option<String> {
+        if let Some(problem) = self.problem {
+            return Some(problem.into());
+        }
+        if !self.finished {
+            let far = self.total.map(|t| format!("  {}/{t}", self.read)).unwrap_or_default();
+            return Some(format!("reading other windows{far}"));
+        }
+        match self.windows.len() {
+            0 => Some("no other windows".into()),
+            _ if any => None,
+            1 if blank => Some("type to search 1 other window".into()),
+            n if blank => Some(format!("type to search {n} other windows")),
+            _ => Some("not in the other windows".into()),
+        }
+    }
+
+    fn list(&mut self, query: &Query, blank: bool) -> List {
+        let found = self.matching(query);
+        let chosen = found.iter().position(|(w, _)| Some(w.id) == self.chosen).unwrap_or(0);
+        let id = found.get(chosen).map(|(w, _)| w.id);
+        let status = self.status(blank, !found.is_empty());
+        let rows = found.iter().map(|(w, n)| (w.name.clone(), *n)).collect();
+        self.chosen = id;
+        List { rows, chosen, status }
+    }
+
+    fn choose(&mut self, query: &Query, back: bool) {
+        let ids: Vec<u32> = self.matching(query).iter().map(|(w, _)| w.id).collect();
+        let Some(at) = ids.iter().position(|id| Some(*id) == self.chosen) else {
+            return;
+        };
+        let step = if back { ids.len() - 1 } else { 1 };
+        self.chosen = Some(ids[(at + step) % ids.len()]);
+    }
+
+    fn drain(&mut self) -> bool {
+        let Some(events) = self.events.as_ref().filter(|_| !self.finished) else {
+            return false;
+        };
+        let mut changed = false;
+        loop {
+            match events.try_recv() {
+                Ok(OtherEvent::Total(total)) => self.total = Some(total),
+                Ok(OtherEvent::Window(window)) => self.windows.push(window),
+                Ok(OtherEvent::Read) => self.read += 1,
+                Ok(OtherEvent::NoCompositor) => {
+                    self.problem = Some("searching other windows needs a compositor, such as picom");
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.finished = true;
+                    if self.problem.is_none() && self.total.is_none_or(|t| t > self.windows.len()) {
+                        let some = !self.windows.is_empty();
+                        self.problem = Some(if some {
+                            "some windows could not be read"
+                        } else {
+                            "the other windows could not be read"
+                        });
+                    }
+                    return true;
+                }
+                Err(TryRecvError::Empty) => return changed,
+            }
+            changed = true;
+        }
+    }
+}
+
+#[derive(Default)]
+struct Start {
+    text: Zeroizing<String>,
+    regex: Option<bool>,
+    notice: Option<&'static str>,
+}
+
 struct Session {
     scene: Scene,
     lines: Vec<Line>,
     input: Input,
     query: Query,
     regex: bool,
+    others: Others,
 }
 
 impl Session {
     fn refresh(&mut self) {
+        let blank = self.input.text().trim().is_empty();
+        let list = self.others.shown.then(|| self.others.list(&self.query, blank));
+        self.scene.set_list(list);
         let hits = search(&self.lines, &self.query);
         self.scene.update(&self.input, hits.iter().map(|h| h.found).collect());
     }
@@ -281,6 +386,20 @@ impl Session {
     fn edit(&mut self, edit: Edit) {
         self.input.apply(edit);
         self.ask();
+    }
+
+    fn choose(&mut self, back: bool) {
+        if self.others.shown {
+            self.others.choose(&self.query, back);
+            self.refresh();
+        } else {
+            self.scene.choose(&self.input, back);
+        }
+    }
+
+    fn show_others(&mut self) {
+        self.others.shown = !self.others.shown;
+        self.refresh();
     }
 
     fn switch(&mut self) {
@@ -322,13 +441,20 @@ impl Session {
     }
 }
 
-fn click(conn: &XCBConnection, root: u32) -> Result<(), OverlayError> {
+fn keys_are_up(conn: &XCBConnection) -> Result<bool, OverlayError> {
     let start = Instant::now();
     while conn.query_keymap()?.reply()?.keys.iter().any(|k| *k != 0) {
         if start.elapsed() > RELEASE_LIMIT {
-            return Ok(());
+            return Ok(false);
         }
         thread::sleep(Duration::from_millis(5));
+    }
+    Ok(true)
+}
+
+fn click(conn: &XCBConnection, root: u32) -> Result<(), OverlayError> {
+    if !keys_are_up(conn)? {
+        return Ok(());
     }
     conn.ungrab_keyboard(CURRENT_TIME)?;
     let map = conn.get_pointer_mapping()?.reply()?.map;
@@ -377,6 +503,15 @@ fn monitor(conn: &XCBConnection, screen: &Screen, pointer: (i32, i32)) -> Rect {
 }
 
 pub fn run(config: Config) -> Result<(), OverlayError> {
+    let mut start = Start::default();
+    while let Some(next) = open(config.clone(), start)? {
+        thread::sleep(REDRAW);
+        start = next;
+    }
+    Ok(())
+}
+
+fn open(config: Config, start: Start) -> Result<Option<Start>, OverlayError> {
     let begun = Instant::now();
     let fonts = config.fonts.clone();
     let text = thread::spawn(move || TextRenderer::new(&fonts));
@@ -437,7 +572,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     let text = text.join().ok().filter(TextRenderer::has_fonts).ok_or(OverlayError::Fonts)?;
     let style = config.style(&resources);
     let idle = config.idle;
-    let regex = config.regex;
+    let regex = start.regex.unwrap_or(config.regex);
     let reader = ReaderConfig { langs: config.languages.clone(), ..Default::default() };
     let mut session = Session {
         scene: Scene::new(frame.clone(), monitor, text, config, style, dpi),
@@ -445,13 +580,20 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
         input: Input::default(),
         query: Query::words(""),
         regex,
+        others: Others::default(),
     };
+    if let Some(notice) = start.notice {
+        session.scene.add_notice(notice.into());
+    }
+    if start.regex.is_some() {
+        session.edit(Edit::Insert(start.text.to_string()));
+    }
     let areas = session.scene.take_damage();
     window.open(&session.scene, &areas)?;
     if std::env::var_os("AYN_TIMING").is_some() {
         eprintln!("visible after {} ms", begun.elapsed().as_millis());
     }
-    let events = read_all(frame, pointer.root_y.into(), reader, stop.clone());
+    let events = read_all(frame, pointer.root_y.into(), reader.clone(), stop.clone());
 
     let mut reading = true;
     let mut open = true;
@@ -460,6 +602,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     let mut target = None;
     let mut clicks = false;
     let mut copied = None;
+    let mut jump = None;
     while open {
         while let Some(event) = waiting.take().map_or_else(|| conn.poll_for_event(), |e| Ok(Some(e)))? {
             match event {
@@ -467,6 +610,11 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
                     touched = Instant::now();
                     match keyboard.press(&e) {
                         Key::Close => open = false,
+                        Key::Go { .. } if session.others.shown => {
+                            jump = session.others.chosen;
+                            open = jump.is_none();
+                        }
+                        Key::Copy { .. } if session.others.shown => {}
                         Key::Go { click } => {
                             target = session.scene.chosen();
                             clicks = click && target.is_some();
@@ -477,7 +625,8 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
                             open = false;
                         }
                         Key::Pattern => session.switch(),
-                        Key::Choose { back } => session.scene.choose(&session.input, back),
+                        Key::Others => session.show_others(),
+                        Key::Choose { back } => session.choose(back),
                         Key::Edit(edit) => session.edit(edit),
                         Key::Paste { clipboard } => {
                             let from = if clipboard { clip } else { AtomEnum::PRIMARY.into() };
@@ -503,13 +652,20 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
         if reading {
             reading = session.drain(&events);
         }
+        if !reading && session.others.shown && session.others.events.is_none() {
+            session.others.events = Some(read_others(id, reader.clone(), stop.clone()));
+        }
+        if session.others.drain() {
+            session.refresh();
+        }
         let areas = session.scene.take_damage();
         if !areas.is_empty() {
             window.present(&session.scene, &areas)?;
         }
         if open {
             let left = idle.map(|i| i.saturating_sub(touched.elapsed()).as_millis() as i32 + 1);
-            let timeout = if reading { READ_POLL } else { left.unwrap_or(-1) };
+            let busy = reading || session.others.is_reading();
+            let timeout = if busy { READ_POLL } else { left.unwrap_or(-1) };
             conn.flush()?;
             waiting = conn.poll_for_event()?;
             if waiting.is_none() {
@@ -520,6 +676,19 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     }
 
     stop.store(true, Ordering::Relaxed);
+    let next = match jump {
+        Some(window) => {
+            keys_are_up(&conn)?;
+            let switched = go_to(&conn, &screen, window)?;
+            Some(Start {
+                text: Zeroizing::new(session.input.text().to_string()),
+                regex: Some(session.regex),
+                notice: (!switched).then_some("the window manager did not switch"),
+            })
+        }
+        None => None,
+    };
+    let others = session.others.events.take();
     if !clicks {
         conn.ungrab_keyboard(CURRENT_TIME)?;
     }
@@ -538,7 +707,11 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
         conn.ungrab_keyboard(CURRENT_TIME)?;
         conn.sync()?;
     }
+    if next.is_some() {
+        return Ok(next);
+    }
     let deadline = Instant::now() + LINGER;
     while events.recv_deadline(deadline).is_ok_and(|e| !matches!(e, ReadEvent::Done)) {}
-    if sent { Ok(()) } else { Err(OverlayError::Copy) }
+    while others.as_ref().is_some_and(|o| o.recv_deadline(deadline).is_ok()) {}
+    if sent { Ok(None) } else { Err(OverlayError::Copy) }
 }

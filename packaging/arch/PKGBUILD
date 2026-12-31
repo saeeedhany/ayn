@@ -1,5 +1,5 @@
 pkgname=ayn
-pkgver=0.3.1
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="Find any word on the screen"
 arch=(x86_64)

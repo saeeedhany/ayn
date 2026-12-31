@@ -3,7 +3,8 @@ use std::fmt;
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
 use x11rb::protocol::shm::ConnectionExt as _;
-use x11rb::protocol::xproto::{ImageFormat, ImageOrder, Screen};
+use x11rb::protocol::composite::ConnectionExt as _;
+use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat, ImageOrder, Screen};
 
 use crate::Frame;
 use crate::shm::Shm;
@@ -31,6 +32,37 @@ impl<E: Into<ReplyOrIdError>> From<E> for CaptureError {
     }
 }
 
+fn grab(
+    conn: &impl Connection,
+    from: u32,
+    width: u16,
+    height: u16,
+) -> Result<Frame, CaptureError> {
+    let mut shm = Shm::new(conn, width as usize * height as usize * 4)?;
+    let format = ImageFormat::Z_PIXMAP.into();
+    let taken = conn.shm_get_image(from, 0, 0, width, height, !0, format, shm.seg, 0)?.reply();
+    let frame = taken.map(|_| Frame {
+        width: width.into(),
+        height: height.into(),
+        bgrx: shm.bytes().to_vec(),
+    });
+    conn.shm_detach(shm.seg)?;
+    Ok(frame?)
+}
+
+pub fn capture_window(conn: &impl Connection, window: u32) -> Result<Frame, CaptureError> {
+    let picture = conn.generate_id()?;
+    conn.composite_name_window_pixmap(window, picture)?.check()?;
+    let size = conn.get_geometry(picture)?.reply()?;
+    let frame = if matches!(size.depth, 24 | 32) {
+        grab(conn, picture, size.width, size.height)
+    } else {
+        Err(CaptureError::Unsupported)
+    };
+    conn.free_pixmap(picture)?;
+    frame
+}
+
 pub fn capture(conn: &impl Connection, screen: &Screen) -> Result<Frame, CaptureError> {
     let setup = conn.setup();
     let four_bytes = setup
@@ -45,26 +77,5 @@ pub fn capture(conn: &impl Connection, screen: &Screen) -> Result<Frame, Capture
     if !four_bytes || !bgr || setup.image_byte_order != ImageOrder::LSB_FIRST {
         return Err(CaptureError::Unsupported);
     }
-    let (width, height) = (screen.width_in_pixels, screen.height_in_pixels);
-    let len = width as usize * height as usize * 4;
-    let mut shm = Shm::new(conn, len)?;
-    conn.shm_get_image(
-        screen.root,
-        0,
-        0,
-        width,
-        height,
-        !0,
-        ImageFormat::Z_PIXMAP.into(),
-        shm.seg,
-        0,
-    )?
-    .reply()?;
-    let frame = Frame {
-        width: width.into(),
-        height: height.into(),
-        bgrx: shm.bytes().to_vec(),
-    };
-    conn.shm_detach(shm.seg)?;
-    Ok(frame)
+    grab(conn, screen.root, screen.width_in_pixels, screen.height_in_pixels)
 }

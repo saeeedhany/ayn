@@ -41,6 +41,7 @@ Then bind `ayn` to a key. For sxhkd:
     Ctrl+Enter      move there and click
     Ctrl+C          copy the match, Ctrl+Shift+C copies its whole line
     Ctrl+R          turn patterns on and off
+    Ctrl+O          search your other windows too
     Esc             close
 
 The arrow keys move between matches too, and a click closes. Ctrl+W, Ctrl+U, Ctrl+A and Ctrl+E edit the text as in a terminal, and Ctrl+Y pastes the selected text.
@@ -58,6 +59,12 @@ Ctrl+R searches with regular expressions, and `.*` shows next to the count while
     error|failed              either word
 
 Each match stays within one line, and there are no near matches. Set `regex = yes` to start with patterns on.
+
+## Other windows
+
+Ctrl+O also reads the windows you cannot see, on other desktops or behind other windows, and lists the ones that have your word. Tab moves through the list, and Enter goes to that window with the word marked.
+
+This needs a compositor such as picom, and a window manager that keeps hidden windows open and switches when a program like Ayn asks it to. Minimized windows are not read.
 
 ## Settings
 
@@ -79,15 +86,15 @@ Settings go in `~/.config/ayn/config`. Every line is optional.
 
 ## Privacy
 
-Ayn sees the screen only while it is open. It has no network code, writes nothing to disk and turns off core dumps.
+Ayn sees the screen only while it is open, and other windows only after you press Ctrl+O. It has no network code, writes nothing to disk and turns off core dumps.
 
-It wipes its own copies of the screen and the text when it closes. Tesseract and the pattern search keep some memory that Ayn cannot wipe. The system takes those back when the process ends, at most about two seconds later.
+It wipes its own copies of the screen, the windows and the text when it closes. Tesseract and the pattern search keep some memory that Ayn cannot wipe. The system takes those back when the process ends, at most about two seconds later.
 
 Copied text is the one thing that stays. A small helper that never sees the screen holds it for pasting, and ends when you copy something else. If you use a clipboard manager, it can keep the text too.
 
 ## Limits
 
-1. It finds only what is visible, and the picture is frozen while Ayn is open.
+1. It finds only text that is showing in a window, not what you would have to scroll to, and the picture is frozen while Ayn is open.
 2. Very small or barely visible text can be misread. A few words in tight badges and a few short Arabic phrases are missed.
 3. It closes when a screen locker starts, or after two minutes without typing.
 4. Wayland is not supported.

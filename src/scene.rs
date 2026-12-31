@@ -7,6 +7,15 @@ use crate::text::{TextRenderer, mix};
 use crate::{Frame, Match, Rect};
 
 const CONTRAST: f32 = 60.0;
+const LIST_ROWS: usize = 12;
+const LIST_WIDTH: i32 = 44;
+
+#[derive(Default)]
+pub struct List {
+    pub rows: Vec<(String, usize)>,
+    pub chosen: usize,
+    pub status: Option<String>,
+}
 
 pub struct Scene {
     frame: Arc<Frame>,
@@ -24,6 +33,9 @@ pub struct Scene {
     notices: Vec<String>,
     finished: bool,
     pattern: Option<bool>,
+    monitor: Rect,
+    list: Option<List>,
+    panel: Rect,
     damage: Vec<Rect>,
 }
 
@@ -104,6 +116,9 @@ impl Scene {
             chosen: None,
             finished: false,
             pattern: None,
+            monitor,
+            list: None,
+            panel: Rect::default(),
         };
         scene.pattern = scene.config.regex.then_some(true);
         scene.draw_bar(&Input::default());
@@ -130,6 +145,32 @@ impl Scene {
 
     pub fn set_pattern(&mut self, pattern: Option<bool>) {
         self.pattern = pattern;
+    }
+
+    pub fn set_list(&mut self, list: Option<List>) {
+        self.list = list;
+    }
+
+    pub fn panel(&self) -> Rect {
+        self.panel
+    }
+
+    fn panel_edge(&self) -> i32 {
+        self.config.border.max(1)
+    }
+
+    fn place_panel(&self) -> Rect {
+        let Some(list) = &self.list else {
+            return Rect::default();
+        };
+        let bar = self.bar;
+        let lines = list.rows.len().min(LIST_ROWS) + usize::from(list.status.is_some());
+        let height = lines as i32 * bar.h;
+        let below = bar.y - self.monitor.y < self.monitor.bottom() - bar.bottom();
+        let edge = self.panel_edge();
+        let y = if below { bar.bottom() + edge } else { bar.y - edge - height };
+        let width = bar.w.min(LIST_WIDTH * self.font_height);
+        Rect::new(bar.x, y, width, height).intersect(&self.monitor.grow(-edge))
     }
 
     pub fn take_damage(&mut self) -> Vec<Rect> {
@@ -186,6 +227,13 @@ impl Scene {
             gone.push(self.bar.grow(self.config.border));
             self.bar = bar;
         }
+        let panel = self.place_panel();
+        if panel != self.panel {
+            if !self.panel.is_empty() {
+                gone.push(self.panel.grow(self.panel_edge()));
+            }
+            self.panel = panel;
+        }
         for area in &gone {
             self.restore(area);
         }
@@ -197,6 +245,7 @@ impl Scene {
             }
         }
         self.draw_bar(input);
+        self.draw_list();
     }
 
     fn mark(&mut self, area: &Rect) -> Rect {
@@ -248,6 +297,46 @@ impl Scene {
         }
     }
 
+    fn ink_on_accent(&self) -> [u8; 3] {
+        let Style { background, foreground, accent, .. } = self.style;
+        let far = |c: &[u8; 3]| (rgb_luma(*c) - rgb_luma(accent)).abs();
+        if far(&background) >= far(&foreground) { background } else { foreground }
+    }
+
+    fn draw_list(&mut self) {
+        let panel = self.panel;
+        let Some(list) = self.list.take().filter(|_| !panel.is_empty()) else {
+            return;
+        };
+        let Style { background, foreground, border, accent } = self.style;
+        self.mark(&panel.grow(self.panel_edge()));
+        self.canvas.fill(&panel.grow(self.panel_edge()), border);
+        self.canvas.fill(&panel, background);
+        let (pad, tall) = (self.font_height / 2, self.bar.h);
+        let first = (list.chosen + 1).saturating_sub(LIST_ROWS);
+        let mut row = Rect::new(panel.x, panel.y, panel.w, tall);
+        for (i, (name, count)) in list.rows.iter().enumerate().skip(first).take(LIST_ROWS) {
+            let ink = if i == list.chosen { self.ink_on_accent() } else { foreground };
+            if i == list.chosen {
+                self.canvas.fill(&row.intersect(&panel), accent);
+            }
+            let inner = Rect::new(row.x + pad, row.y, row.w - 2 * pad, row.h).intersect(&panel);
+            let raster = self.text.raster_line(&count.to_string(), 0, self.size, tall);
+            let x = inner.right() - raster.width;
+            self.canvas.blend(&raster, x, row.y, ink, &inner);
+            let room = Rect::new(inner.x, inner.y, (x - 2 * pad - inner.x).max(0), inner.h);
+            let raster = self.text.raster_line(name, 0, self.size, tall);
+            self.canvas.blend(&raster, room.x, row.y, ink, &room);
+            row.y += tall;
+        }
+        if let Some(status) = &list.status {
+            let raster = self.text.raster_line(status, 0, self.size, tall);
+            let room = Rect::new(row.x + pad, row.y, row.w - 2 * pad, row.h).intersect(&panel);
+            self.canvas.blend(&raster, room.x, row.y, foreground, &room);
+        }
+        self.list = Some(list);
+    }
+
     fn fill_match(&mut self, area: Rect) {
         let accent = self.style.accent;
         let edges = [area.y, area.bottom() - 1];
@@ -261,9 +350,7 @@ impl Scene {
         let ink = (area.y..area.bottom())
             .flat_map(|y| self.frame.bgrx[self.span(y, &area)].chunks(4))
             .fold(CONTRAST, |most, px| most.max(away(px)));
-        let far = |c: &[u8; 3]| (rgb_luma(*c) - rgb_luma(accent)).abs();
-        let Style { background, foreground, .. } = self.style;
-        let [r, g, b] = if far(&background) >= far(&foreground) { background } else { foreground };
+        let [r, g, b] = self.ink_on_accent();
         for y in area.y..area.bottom() {
             let span = self.span(y, &area);
             let source = self.frame.bgrx[span.clone()].chunks(4);
@@ -504,6 +591,30 @@ mod tests {
         let mut text = TextRenderer::new(&Config::default().fonts);
         for word in ["Привет", "مرحبا", "你好", "a ب я"] {
             assert!(text.raster(word, 16.0).alpha.iter().any(|a| *a > 100), "{word}");
+        }
+    }
+
+    #[test]
+    fn the_list_opens_next_to_the_bar_and_leaves_nothing_behind() {
+        for place in ["top", "bottom-right"] {
+            let mut s = with(&[("position", place), ("avoid", "no")]);
+            let input = typed("ab");
+            let under = hit(s.bar.x + 30, if place == "top" { 30 } else { 530 }, false);
+            s.update(&input, vec![under]);
+            let before = s.pixels().bgrx.clone();
+            let rows = (0..20).map(|i| (format!("window {i}"), i + 1)).collect();
+            s.set_list(Some(List { rows, chosen: 15, status: Some("reading".into()) }));
+            s.update(&input, vec![under]);
+            let panel = s.panel();
+            assert_eq!(panel.h, 13 * s.bar.h);
+            assert!(panel.intersect(&s.bar).is_empty());
+            let last = panel.y + 11 * s.bar.h + 1;
+            assert_eq!(pixel(&s, panel.x + 1, last), Style::default().accent);
+            assert_eq!(pixel(&s, panel.x + 1, panel.y + 1), Style::default().background);
+            s.set_list(None);
+            s.update(&input, vec![under]);
+            assert!(s.panel().is_empty());
+            assert!(s.pixels().bgrx == before);
         }
     }
 

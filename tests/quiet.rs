@@ -4,7 +4,7 @@ use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use glint::reader::{ReadEvent, ReaderConfig, read_all};
+use ayn::reader::{ReadEvent, ReaderConfig, read_all};
 
 #[test]
 fn reading_writes_no_files_and_opens_no_network() {

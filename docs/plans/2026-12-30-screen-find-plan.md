@@ -1,4 +1,4 @@
-# Glint implementation plan
+# Ayn implementation plan
 
 **Goal:** a hotkey opens a search box over the frozen screen and highlights every visible match as you type.
 
@@ -37,7 +37,7 @@
 7. `src/scene.rs`: drawing and animation, with no X11 knowledge.
 8. `src/overlay.rs`: window, keyboard, event loop.
 9. `src/main.rs`: startup, hardening, shutdown.
-10. `src/bin/glint-bench.rs`: speed and accuracy report.
+10. `src/bin/ayn-bench.rs`: speed and accuracy report.
 11. `tests/`: `reader.rs`, `overlay.rs`, `common/mod.rs`.
 
 ## Shared types (`src/lib.rs`)
@@ -93,7 +93,7 @@ All coordinates are screen pixels.
 
 **Produces:** default values for `ReaderConfig`
 
-1. Build `glint-bench`. It reads generated screens with known text (light, dark, small, Arabic, mixed) and prints time to first lines, total time, and the percentage of words found. With `--live` it captures the real screen and prints only timings and counts.
+1. Build `ayn-bench`. It reads generated screens with known text (light, dark, small, Arabic, mixed) and prints time to first lines, total time, and the percentage of words found. With `--live` it captures the real screen and prints only timings and counts.
 2. Compare workers 6, 8, 12 and 16, scales 1, 1.5 and 2, and strips 8, 12 and 16.
 3. Compare the installed English model with the lighter official `tessdata_fast` one, pinned to a release and a checksum. Adopt it only if words found drops by no more than 1 point.
 4. Set the defaults to the fastest combination that stays within 1 point of the most accurate one. If the full read is over 1.5 s, stop and report the numbers.
@@ -114,11 +114,11 @@ All coordinates are screen pixels.
 
 1. Write failing tests: `closes_during_reading` exits within 100 ms and the keyboard can be grabbed again, `killed_process_frees_keyboard`, `no_core_dump` checks the process is not dumpable, `writes_no_files` samples `/proc/PID/fd` while running and sees no regular file open for writing, and `opens_no_internet_socket` checks the same list for internet sockets.
 2. Implement in `main.rs`: turn off dumping and set the core limit to 0 before anything else. On close, set `stop`, wipe the capture, lines and query, then exit without waiting for workers.
-3. The wipe covers buffers Glint owns. Tesseract keeps private buffers that cannot be wiped, and the kernel reclaims those when the process exits. State this in the README.
+3. The wipe covers buffers Ayn owns. Tesseract keeps private buffers that cannot be wiped, and the kernel reclaims those when the process exits. State this in the README.
 
 ## Task 7: install and real use
 
-1. Release build with link time optimization and stripped symbols. Install to `~/.local/bin/glint`.
+1. Release build with link time optimization and stripped symbols. Install to `~/.local/bin/ayn`.
 2. Back up the sxhkd config, append the `super + shift + f` entry, and reload sxhkd with SIGUSR1.
 3. Check on the real screen: hotkey opens it, picom adds no unwanted shadow or fade, all four targets measured. If picom interferes, propose an exclusion rule before touching its config.
 4. Write a short `README.md`: what it does, keys, build steps, limits.

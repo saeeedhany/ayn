@@ -1,6 +1,6 @@
-# Glint: find any word on the screen
+# Ayn: find any word on the screen
 
-Status: approved. Glint is a working name.
+Status: approved. Ayn is a working name.
 
 ## Intent
 
@@ -58,7 +58,7 @@ Plain and calm.
 
 ## Settings
 
-Order, strongest first: flags, `~/.config/glint/config`, built in defaults. A color can name an Xresources entry. A mistake in the file is reported with its line number and does not stop Glint. A mistake in a flag does.
+Order, strongest first: flags, `~/.config/ayn/config`, built in defaults. A color can name an Xresources entry. A mistake in the file is reported with its line number and does not stop Ayn. A mistake in a flag does.
 
 A file was chosen over a compiled `config.h` so nobody has to rebuild, and over flags alone so hotkey lines stay short.
 
@@ -106,16 +106,16 @@ If target 3 is missed, report the numbers and decide together before adding comp
 2. No screen content on disk or in logs. Errors never include text that was read or typed.
 3. Core dumps are disabled, and capture and text buffers are wiped on normal exit.
 4. No root access.
-5. If a screen locker or another program holds the keyboard, Glint exits without showing anything.
+5. If a screen locker or another program holds the keyboard, Ayn exits without showing anything.
 6. If the lighter model is adopted, it is downloaded once during setup and checked against a fixed checksum.
 
 ## Errors
 
-1. Keyboard capture is retried briefly, since sxhkd may still hold the key, then Glint exits cleanly.
+1. Keyboard capture is retried briefly, since sxhkd may still hold the key, then Ayn exits cleanly.
 2. If a tile fails, the others continue.
-3. If a language model is missing, Glint says which one in the box and uses the other.
+3. If a language model is missing, Ayn says which one in the box and uses the other.
 4. Only one copy runs at a time. A second launch exits quietly, since the open one already holds the keyboard.
-5. If a screen locker starts, Glint closes at once so the lock can take the keyboard. It also closes after two minutes without typing.
+5. If a screen locker starts, Ayn closes at once so the lock can take the keyboard. It also closes after two minutes without typing.
 6. X11 releases the keyboard when the process ends, including after a crash.
 
 ## Testing
@@ -127,7 +127,7 @@ If target 3 is missed, report the numbers and decide together before adding comp
 
 ## Setup
 
-The user binds `glint` to a key in their window manager or hotkey program.
+The user binds `ayn` to a key in their window manager or hotkey program.
 
 ## Left to the builder
 

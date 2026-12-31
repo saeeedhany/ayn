@@ -1,12 +1,12 @@
 [package]
-name = "glint"
-version = "0.1.0"
+name = "ayn"
+version = "0.2.0"
 edition = "2024"
 description = "Find any word on the screen"
 license = "MIT"
-repository = "https://github.com/saeeedhany/glint"
+repository = "https://github.com/saeeedhany/ayn"
 readme = "README.md"
-default-run = "glint"
+default-run = "ayn"
 
 [dependencies]
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }

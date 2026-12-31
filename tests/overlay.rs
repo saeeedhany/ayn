@@ -7,8 +7,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use common::screen;
-use glint::{Frame, Rect};
-use glint::capture::capture;
+use ayn::{Frame, Rect};
+use ayn::capture::capture;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::xtest::ConnectionExt as _;
@@ -77,8 +77,8 @@ impl Desk {
         command
     }
 
-    fn glint(&self) -> Command {
-        let mut command = self.command(env!("CARGO_BIN_EXE_glint"));
+    fn ayn(&self) -> Command {
+        let mut command = self.command(env!("CARGO_BIN_EXE_ayn"));
         command.env("XDG_CONFIG_HOME", "/nonexistent");
         command.args(["--border", "1", "--languages", "eng ara"]);
         command
@@ -94,7 +94,7 @@ impl Desk {
     }
 
     fn launch(&self) -> Child {
-        let child = self.glint().spawn().unwrap();
+        let child = self.ayn().spawn().unwrap();
         wait_for(|| self.is_open().then_some(()));
         child
     }
@@ -267,7 +267,7 @@ fn exits_when_keyboard_is_held() {
     let mode = GrabMode::ASYNC;
     let grab = desk.conn.grab_keyboard(false, desk.root.root, CURRENT_TIME, mode, mode);
     grab.unwrap().reply().unwrap();
-    let child = desk.glint().spawn().unwrap();
+    let child = desk.ayn().spawn().unwrap();
     assert!(!ends(child).success());
     assert!(!desk.is_open());
 }
@@ -276,7 +276,7 @@ fn exits_when_keyboard_is_held() {
 fn second_launch_exits() {
     let desk = Desk::new(&words(), "us");
     let first = desk.launch();
-    let second = desk.glint().spawn().unwrap();
+    let second = desk.ayn().spawn().unwrap();
     assert!(!ends(second).success());
     desk.keys(&["key", "Escape"]);
     assert!(ends(first).success());
@@ -344,7 +344,7 @@ fn waits_while_the_hotkey_is_held() {
     let mode = GrabMode::ASYNC;
     let grab = desk.conn.grab_keyboard(false, desk.root.root, CURRENT_TIME, mode, mode);
     grab.unwrap().reply().unwrap();
-    let child = desk.glint().spawn().unwrap();
+    let child = desk.ayn().spawn().unwrap();
     sleep(Duration::from_millis(900));
     desk.raw_key(3, 41);
     desk.conn.ungrab_keyboard(CURRENT_TIME).unwrap();
@@ -364,7 +364,7 @@ fn opens_on_the_monitor_in_use() {
     }
     for (pointer, x) in [("1500", 960), ("200", 0)] {
         desk.keys(&["mousemove", pointer, "500"]);
-        let child = desk.glint().spawn().unwrap();
+        let child = desk.ayn().spawn().unwrap();
         let other = 960 - x;
         wait_for(|| desk.has_bar_at(Rect::new(x, 0, 1, 10)).then_some(()));
         assert!(!desk.has_bar_at(Rect::new(other, 0, 1, 10)));
@@ -376,9 +376,9 @@ fn opens_on_the_monitor_in_use() {
 #[test]
 fn a_mistake_in_the_config_does_not_stop_it() {
     let desk = Desk::new(&words(), "us");
-    let path = std::env::temp_dir().join(format!("glint-bad-{}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("ayn-bad-{}", std::process::id()));
     fs::write(&path, "gap = wide\nposition = bottom\n").unwrap();
-    let mut command = desk.glint();
+    let mut command = desk.ayn();
     command.arg("--config").arg(&path).stderr(Stdio::piped());
     let child = command.spawn().unwrap();
     wait_for(|| desk.has_bar_at(Rect::new(0, 990, 1, 34)).then_some(()));
@@ -392,7 +392,7 @@ fn a_mistake_in_the_config_does_not_stop_it() {
 #[test]
 fn closes_by_itself_when_idle() {
     let desk = Desk::new(&words(), "us");
-    let child = desk.glint().args(["--idle", "1"]).spawn().unwrap();
+    let child = desk.ayn().args(["--idle", "1"]).spawn().unwrap();
     wait_for(|| desk.is_open().then_some(()));
     assert!(ends(child).success());
 }

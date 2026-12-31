@@ -1,11 +1,11 @@
-.TH GLINT 1 "December 2026" "glint 0.1.0"
+.TH AYN 1 "December 2026" "ayn 0.2.0"
 .SH NAME
-glint \- find any word on the screen
+ayn \- find any word on the screen
 .SH SYNOPSIS
-.B glint
+.B ayn
 .RI [ options ]
 .SH DESCRIPTION
-Glint freezes the screen, reads the text on it and marks every place that
+Ayn freezes the screen, reads the text on it and marks every place that
 matches what you type, in any program and also inside images.
 Bind it to a key in your window manager or hotkey program.
 .SH OPTIONS
@@ -96,11 +96,11 @@ Return moves the mouse pointer to the chosen match and closes.
 Escape or a mouse click closes, and so does Return when nothing is chosen.
 .SH FILES
 .TP
-.I ~/.config/glint/config
+.I ~/.config/ayn/config
 Settings.
 Flags win over this file.
 .TP
-.I ~/.local/share/glint/tessdata
+.I ~/.local/share/ayn/tessdata
 Language data searched before the system folders.
 .SH EXIT STATUS
 0 after a normal close, 1 if it could not open, 2 for a bad option.

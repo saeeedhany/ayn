@@ -46,7 +46,7 @@ pub enum OverlayError {
 impl fmt::Display for OverlayError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Self::AlreadyOpen => write!(f, "glint is already open"),
+            Self::AlreadyOpen => write!(f, "ayn is already open"),
             Self::KeyboardBusy => write!(f, "another program is holding the keyboard"),
             Self::Keyboard => write!(f, "the keyboard layout could not be read"),
             Self::Fonts => write!(f, "the fonts could not be loaded"),
@@ -337,7 +337,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     let dpi = dpi(&resources, screen.height_in_pixels, screen.height_in_millimeters);
     let utf8 = conn.intern_atom(false, b"UTF8_STRING")?.reply()?.atom;
     let clip = conn.intern_atom(false, b"CLIPBOARD")?.reply()?.atom;
-    let lock = conn.intern_atom(false, b"GLINT_LOCK")?.reply()?.atom;
+    let lock = conn.intern_atom(false, b"AYN_LOCK")?.reply()?.atom;
     if conn.get_selection_owner(lock)?.reply()?.owner != NONE {
         return Err(OverlayError::AlreadyOpen);
     }
@@ -364,7 +364,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
         id,
         AtomEnum::WM_CLASS,
         AtomEnum::STRING,
-        b"glint\0glint\0",
+        b"ayn\0ayn\0",
     )?;
     conn.set_selection_owner(id, lock, CURRENT_TIME)?;
     let watch = ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY);
@@ -391,7 +391,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     };
     let areas = session.scene.take_damage();
     window.open(&session.scene, &areas)?;
-    if std::env::var_os("GLINT_TIMING").is_some() {
+    if std::env::var_os("AYN_TIMING").is_some() {
         eprintln!("visible after {} ms", begun.elapsed().as_millis());
     }
     let events = read_all(frame, pointer.root_y.into(), reader, stop.clone());

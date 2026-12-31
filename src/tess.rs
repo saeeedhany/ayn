@@ -11,8 +11,8 @@ const LEVEL_LINE: c_int = 2;
 const LEVEL_WORD: c_int = 3;
 const LEVEL_SYMBOL: c_int = 4;
 const SYSTEM_DATA: [&str; 6] = [
-    "/usr/local/share/glint/tessdata",
-    "/usr/share/glint/tessdata",
+    "/usr/local/share/ayn/tessdata",
+    "/usr/share/ayn/tessdata",
     "/usr/local/share/tessdata",
     "/usr/share/tessdata",
     "/usr/share/tesseract/tessdata",
@@ -101,7 +101,7 @@ fn data_dirs() -> Vec<PathBuf> {
     let own = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")))
-        .map(|d| d.join("glint/tessdata"));
+        .map(|d| d.join("ayn/tessdata"));
     let system = std::env::var_os("TESSDATA_PREFIX").map(PathBuf::from);
     own.into_iter().chain(system).chain(SYSTEM_DATA.map(PathBuf::from)).collect()
 }

@@ -3,12 +3,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use glint::capture::capture;
-use glint::matcher::find;
-use glint::reader::{ReadEvent, ReaderConfig, read_all};
-use glint::config::FontSpec;
-use glint::text::TextRenderer;
-use glint::{Frame, Line, Rect};
+use ayn::capture::capture;
+use ayn::matcher::find;
+use ayn::reader::{ReadEvent, ReaderConfig, read_all};
+use ayn::config::FontSpec;
+use ayn::text::TextRenderer;
+use ayn::{Frame, Line, Rect};
 use x11rb::connection::Connection;
 
 const ENGLISH: &str = "commit branch window harbor silver garden python kernel \

@@ -1,30 +1,31 @@
-# Glint
+# Ayn
 
 Find any word on your screen. Press a key, type, and every place it appears lights up, in any program and even inside pictures.
 
 ![Typing license marks the word in a browser, a terminal and an editor. Tab moves to the link in the browser, Enter brings the pointer there, and a click opens it.](docs/demo.webp)
 
-It reads the screen the way you see it, so nothing needs to support it. It opens at once, starts finding words in about half a second, and closes without leaving anything running.
+It reads the screen the way you see it, so nothing needs to support it. It opens at once, starts finding words in about half a second, and closes without leaving anything running. The name is the Arabic word for eye, عين.
 
 ## Install
 
-Glint needs Linux with X11. To build it you need Rust, curl, fontconfig, libxcb, libxkbcommon with X11 support, and Tesseract with its development files.
+Ayn needs Linux with X11.
 
-    git clone https://github.com/saeeedhany/glint
-    cd glint
+On Arch, from the AUR:
+
+    yay -S ayn
+
+On any other system, build it from source. You need Rust, curl, fontconfig, libxcb, libxkbcommon with X11 support, and Tesseract with its development files.
+
+    git clone https://github.com/saeeedhany/ayn
+    cd ayn
     ./install.sh
 
 This installs to `~/.local` and fetches the English language data. Set `PREFIX` to install elsewhere. `./install.sh uninstall` removes it.
 
-On Arch you can build a package instead:
-
-    cd packaging/arch
-    makepkg -si
-
-Then bind `glint` to a key. For sxhkd:
+Then bind `ayn` to a key. For sxhkd:
 
     super + shift + f
-        glint
+        ayn
 
 ## Use
 
@@ -39,7 +40,7 @@ A filled mark is an exact match. An outline is a near match, one letter away fro
 
 ## Settings
 
-Settings go in `~/.config/glint/config`. Every line is optional.
+Settings go in `~/.config/ayn/config`. Every line is optional.
 
     font = Hack:size=10
     position = top-right
@@ -47,23 +48,23 @@ Settings go in `~/.config/glint/config`. Every line is optional.
     accent = #c8ad6e
     languages = eng deu
 
-[config.example](config.example) lists them all with their defaults. Each one is also a flag, such as `glint --position bottom`. A color can name an Xresources entry, such as `accent = st.color3`, so it follows your theme. `man glint` explains the rest.
+[config.example](config.example) lists them all with their defaults. Each one is also a flag, such as `ayn --position bottom`. A color can name an Xresources entry, such as `accent = st.color3`, so it follows your theme. `man ayn` explains the rest.
 
-**Languages.** Glint reads any language Tesseract has data for, such as the package `tesseract-data-ara` on Arch. Put your main language first. The others are tried where the first is unsure, so each one adds a little time.
+**Languages.** Ayn reads any language Tesseract has data for, such as the package `tesseract-data-ara` on Arch. Put your main language first. The others are tried where the first is unsure, so each one adds a little time.
 
-**Fading.** If your compositor fades windows, the screen can dim when Glint opens. In `picom.conf`, turn that off for Glint:
+**Fading.** If your compositor fades windows, the screen can dim when Ayn opens. In `picom.conf`, turn that off for Ayn:
 
-    fade-exclude = [ "class_g = 'glint'" ];
+    fade-exclude = [ "class_g = 'ayn'" ];
 
 ## Privacy
 
-Glint sees the screen only while it is open. It has no network code, writes nothing to disk and turns off core dumps.
+Ayn sees the screen only while it is open. It has no network code, writes nothing to disk and turns off core dumps.
 
-It wipes its own copies of the screen and the text when it closes. Tesseract keeps some buffers that Glint cannot wipe. The system takes those back when the process ends, at most about two seconds later.
+It wipes its own copies of the screen and the text when it closes. Tesseract keeps some buffers that Ayn cannot wipe. The system takes those back when the process ends, at most about two seconds later.
 
 ## Limits
 
-1. It finds only what is visible, and the picture is frozen while Glint is open.
+1. It finds only what is visible, and the picture is frozen while Ayn is open.
 2. Very small or barely visible text can be misread. Light text in a tight badge is often missed, and so are a few short Arabic phrases.
 3. It closes when a screen locker starts, or after two minutes without typing.
 4. Wayland is not supported.
@@ -71,7 +72,7 @@ It wipes its own copies of the screen and the text when it closes. Tesseract kee
 ## Development
 
     cargo test
-    cargo run --release --bin glint-bench
+    cargo run --release --bin ayn-bench
 
 The tests need Xvfb, xdotool, xrandr and setxkbmap, and run on private virtual displays. The benchmark needs English and Arabic data.
 

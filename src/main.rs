@@ -1,5 +1,5 @@
-use glint::config::{OPTIONS, Start, start};
-use glint::overlay::run;
+use ayn::config::{OPTIONS, Start, start};
+use ayn::overlay::run;
 
 fn keep_memory_private() {
     let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
@@ -18,29 +18,29 @@ fn main() {
     let config = match start(std::env::args().skip(1)) {
         Ok(Start::Open(config)) => config,
         Ok(Start::Help) => {
-            println!("glint: find any word on the screen\n");
-            println!("usage: glint [options]\n");
-            println!("      --config FILE          read this file instead of ~/.config/glint/config");
+            println!("ayn: find any word on the screen\n");
+            println!("usage: ayn [options]\n");
+            println!("      --config FILE          read this file instead of ~/.config/ayn/config");
             println!("{OPTIONS}");
             println!("  -h, --help\n  -v, --version\n");
             println!("Each option can also be set in the config file, as name = value.");
             return;
         }
         Ok(Start::Version) => {
-            println!("glint {}", env!("CARGO_PKG_VERSION"));
+            println!("ayn {}", env!("CARGO_PKG_VERSION"));
             return;
         }
         Err(problem) => {
-            eprintln!("glint: {problem}");
+            eprintln!("ayn: {problem}");
             exit(2);
         }
     };
     for problem in &config.problems {
-        eprintln!("glint: {problem}");
+        eprintln!("ayn: {problem}");
     }
     let result = run(*config);
     if let Err(error) = &result {
-        eprintln!("glint: {error}");
+        eprintln!("ayn: {error}");
     }
     exit(result.is_err().into())
 }

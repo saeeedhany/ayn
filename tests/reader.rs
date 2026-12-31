@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use common::{renderer, screen};
-use glint::matcher::find;
-use glint::reader::{ReadEvent, ReaderConfig, read_all};
-use glint::tess::{Engine, EngineError};
-use glint::{Frame, Line, Rect};
+use ayn::matcher::find;
+use ayn::reader::{ReadEvent, ReaderConfig, read_all};
+use ayn::tess::{Engine, EngineError};
+use ayn::{Frame, Line, Rect};
 
 fn read(frame: Frame, cfg: ReaderConfig) -> (Vec<Line>, Vec<String>) {
     let (mut lines, mut missing) = (Vec::new(), Vec::new());
@@ -67,7 +67,7 @@ fn marks_cover_whole_words() {
             for dark in [false, true] {
                 let (lines, _) = read(screen(&items, dark), small());
                 for (word, (left, right)) in words.iter().zip(&edges) {
-                    let near = |m: &&glint::Match| (m.rect.right() - right).abs() < 20;
+                    let near = |m: &&ayn::Match| (m.rect.right() - right).abs() < 20;
                     let found = find(&lines, word);
                     let Some(m) = found.iter().filter(|m| !m.near).find(near) else { continue };
                     checked += 1;
@@ -216,7 +216,7 @@ fn dense_arabic_boxes_match_their_rows() {
 
 #[test]
 fn broken_language_file_is_reported() {
-    let dir = std::env::temp_dir().join(format!("glint-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ayn-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("eng.traineddata"), b"junk").unwrap();
     let cfg = ReaderConfig { data_dir: Some(dir.clone()), langs: vec!["eng".into()], ..small() };

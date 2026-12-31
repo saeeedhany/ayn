@@ -1,7 +1,7 @@
 #![allow(dead_code)]
-use glint::Frame;
-use glint::config::FontSpec;
-use glint::text::TextRenderer;
+use ayn::Frame;
+use ayn::config::FontSpec;
+use ayn::text::TextRenderer;
 
 pub fn renderer() -> TextRenderer {
     TextRenderer::new(&["Noto Sans", "Noto Sans Arabic"].map(|name| FontSpec {

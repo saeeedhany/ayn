@@ -244,7 +244,7 @@ impl Config {
 fn default_path() -> Option<PathBuf> {
     let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let dir = set("XDG_CONFIG_HOME").or_else(|| Some(set("HOME")?.join(".config")))?;
-    Some(dir.join("glint/config"))
+    Some(dir.join("ayn/config"))
 }
 
 pub fn start(args: impl IntoIterator<Item = String>) -> Result<Start, String> {
@@ -311,7 +311,7 @@ mod tests {
         for line in OPTIONS.lines().filter_map(|l| l.trim().strip_prefix("--")) {
             let key = line.split(' ').next().unwrap();
             assert!(enabled.contains(&format!("{key} = ")), "{key}");
-            assert!(include_str!("../glint.1").contains(&key.replace('-', "\\-")), "{key}");
+            assert!(include_str!("../ayn.1").contains(&key.replace('-', "\\-")), "{key}");
         }
     }
 
@@ -347,7 +347,7 @@ mod tests {
 
     #[test]
     fn flags_win_over_the_file() {
-        let path = std::env::temp_dir().join(format!("glint-config-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("ayn-config-{}", std::process::id()));
         std::fs::write(&path, "gap = 7\nwidth = 300\n").unwrap();
         let file = format!("--config={}", path.display());
         let args = [file.as_str(), "--gap", "9"].map(String::from);

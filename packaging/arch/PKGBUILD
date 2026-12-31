@@ -1,4 +1,4 @@
-pkgname=glint
+pkgname=glint-x11
 pkgver=0.1.0
 pkgrel=1
 pkgdesc="Find any word on the screen"
@@ -6,6 +6,7 @@ arch=(x86_64)
 url="https://github.com/saeeedhany/glint"
 license=(MIT Apache-2.0)
 depends=(tesseract tesseract-data-eng libxcb libxkbcommon-x11 fontconfig gcc-libs)
+conflicts=(glint)
 makedepends=(cargo git)
 optdepends=("tesseract-data-ara: Arabic, other languages work the same way")
 _models=https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0
@@ -27,7 +28,7 @@ package() {
     install -Dm755 target/release/glint "$pkgdir/usr/bin/glint"
     install -Dm644 glint.1 "$pkgdir/usr/share/man/man1/glint.1"
     install -Dm644 config.example "$pkgdir/usr/share/glint/config.example"
-    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/glint/LICENSE"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
     install -Dm644 ../eng-fast-4.1.0.traineddata \
         "$pkgdir/usr/share/glint/tessdata/eng.traineddata"
 }

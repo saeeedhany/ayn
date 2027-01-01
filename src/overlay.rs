@@ -28,6 +28,8 @@ use crate::others::Others;
 use crate::reader::ReadEvent;
 use crate::scene::Scene;
 use crate::Line;
+#[cfg(feature = "wayland")]
+use crate::Match;
 
 #[derive(Debug)]
 pub enum OverlayError {
@@ -152,6 +154,12 @@ pub(super) fn decode_key(
     }
 }
 
+#[cfg(feature = "wayland")]
+pub(super) struct Hidden {
+    lines: Vec<Line>,
+    choice: Option<Match>,
+}
+
 pub(super) struct Session {
     pub scene: Scene,
     pub lines: Vec<Line>,
@@ -183,6 +191,20 @@ impl Session {
     pub fn edit(&mut self, edit: Edit) {
         self.input.apply(edit);
         self.ask();
+    }
+
+    #[cfg(feature = "wayland")]
+    pub fn hide_matches(&mut self) -> Hidden {
+        let hidden = Hidden { choice: self.scene.choice(), lines: std::mem::take(&mut self.lines) };
+        self.refresh();
+        hidden
+    }
+
+    #[cfg(feature = "wayland")]
+    pub fn show_matches(&mut self, hidden: Hidden) {
+        self.lines = hidden.lines;
+        self.refresh();
+        self.scene.set_choice(&self.input, hidden.choice);
     }
 
     pub fn choose(&mut self, back: bool) {

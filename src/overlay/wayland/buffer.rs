@@ -1,7 +1,7 @@
 use wayland_client::protocol::{wl_buffer, wl_shm, wl_shm_pool, wl_surface};
 use wayland_client::{Connection, EventQueue, QueueHandle};
 
-use super::state::AppState;
+use super::{pump, state::AppState};
 use crate::overlay::{OverlayError, shutdown_requested};
 use crate::shm::memfd::Memfd;
 use crate::{Frame, Rect};
@@ -76,12 +76,7 @@ impl DoubleBuffer {
             if !state.buf_busy[1] {
                 break 1;
             }
-            if let Err(e) = queue.blocking_dispatch(state) {
-                if state.should_close || shutdown_requested() {
-                    return Ok(());
-                }
-                return Err(wl_err(e));
-            }
+            pump(conn, queue, state)?;
         };
         let stride = self.width as usize * 4;
         let dirty = std::mem::take(&mut self.pending[slot]);

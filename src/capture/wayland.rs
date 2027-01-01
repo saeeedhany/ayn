@@ -98,11 +98,10 @@ pub fn apply_transform(frame: Frame, transform: wl_output::Transform) -> Result<
     let mut out = vec![0u8; frame.bgrx.len()];
     for y in 0..h {
         for x in 0..w {
-            // Per Wayland wl_output::transform, _90 / _270 are counter-clockwise rotations.
             let (dx, dy) = match transform {
-                wl_output::Transform::_90 => (y, w - 1 - x),
+                wl_output::Transform::_90 => (h - 1 - y, x),
                 wl_output::Transform::_180 => (w - 1 - x, h - 1 - y),
-                wl_output::Transform::_270 => (h - 1 - y, x),
+                wl_output::Transform::_270 => (y, w - 1 - x),
                 wl_output::Transform::Flipped => (w - 1 - x, y),
                 wl_output::Transform::Flipped90 => (y, x),
                 wl_output::Transform::Flipped180 => (x, h - 1 - y),
@@ -683,23 +682,15 @@ mod tests {
             height: 2,
             bgrx: [1u8, 2, 3, 4, 5, 6].into_iter().flat_map(|v| [v, 0, 0, 255]).collect(),
         };
-        // 90 deg CCW:
-        //   [3, 6]
-        //   [2, 5]
-        //   [1, 4]
         let r90 = apply_transform(make(), wl_output::Transform::_90).unwrap();
-        assert_eq!((r90.width, r90.height, ids(&r90)), (2, 3, vec![3, 6, 2, 5, 1, 4]));
+        assert_eq!((r90.width, r90.height, ids(&r90)), (2, 3, vec![4, 1, 5, 2, 6, 3]));
         // 180 deg:
         //   [6, 5, 4]
         //   [3, 2, 1]
         let r180 = apply_transform(make(), wl_output::Transform::_180).unwrap();
         assert_eq!((r180.width, r180.height, ids(&r180)), (3, 2, vec![6, 5, 4, 3, 2, 1]));
-        // 270 deg CCW (90 deg CW):
-        //   [4, 1]
-        //   [5, 2]
-        //   [6, 3]
         let r270 = apply_transform(make(), wl_output::Transform::_270).unwrap();
-        assert_eq!((r270.width, r270.height, ids(&r270)), (2, 3, vec![4, 1, 5, 2, 6, 3]));
+        assert_eq!((r270.width, r270.height, ids(&r270)), (2, 3, vec![3, 6, 2, 5, 1, 4]));
         // Flipped (horizontal):
         //   [3, 2, 1]
         //   [6, 5, 4]

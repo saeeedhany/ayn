@@ -223,6 +223,20 @@ impl Scene {
         self.redraw(input, &old, changed);
     }
 
+    pub fn has_matches(&self) -> bool {
+        !self.matches.is_empty()
+    }
+
+    pub fn choice(&self) -> Option<Match> {
+        self.chosen
+    }
+
+    pub fn set_choice(&mut self, input: &Input, choice: Option<Match>) {
+        self.chosen = choice.filter(|c| self.matches.contains(c));
+        let old = self.matches.clone();
+        self.redraw(input, &old, true);
+    }
+
     pub fn chosen(&self) -> Option<Rect> {
         self.chosen.map(|m| m.rect)
     }

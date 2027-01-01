@@ -4,6 +4,7 @@ mod lock;
 mod selection;
 mod state;
 
+use std::io::ErrorKind;
 use std::os::fd::{AsRawFd, RawFd};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant};
 use wayland_client::protocol::{
     wl_compositor, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface,
 };
+use wayland_client::backend::WaylandError;
 use wayland_client::{Connection, EventQueue, QueueHandle};
 use wayland_protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
@@ -47,6 +49,8 @@ const LINGER: Duration = Duration::from_secs(2);
 const RELEASE_LIMIT: Duration = Duration::from_secs(2);
 const RESCAN_DEBOUNCE: Duration = Duration::from_millis(180);
 const WORKSPACE_RESCAN_DELAY: Duration = Duration::from_millis(280);
+const CAPTURE_RETRIES: u32 = 2;
+const PUMP_WAIT: i32 = 100;
 const BTN_LEFT: u32 = 0x110;
 
 fn wl_err(e: impl std::fmt::Display) -> OverlayError {
@@ -113,7 +117,7 @@ impl OverlaySurface {
         layer_surface.set_anchor(zwlr_layer_surface_v1::Anchor::all());
         layer_surface.set_size(0, 0);
         layer_surface.set_exclusive_zone(-1);
-        layer_surface.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand);
+        layer_surface.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
         let frac = frac_mgr.map(|m| m.get_fractional_scale(&surface, qh, ()));
         let viewport = viewporter.map(|m| m.get_viewport(&surface, qh, ()));
         surface.commit();
@@ -160,6 +164,41 @@ fn wait_events(
         }
     }
     let _ = conn.flush();
+}
+
+fn pump(
+    conn: &Connection,
+    queue: &mut EventQueue<AppState>,
+    state: &mut AppState,
+) -> Result<(), OverlayError> {
+    if queue.dispatch_pending(state).map_err(wl_err)? == 0 {
+        match conn.flush() {
+            Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock => {}
+            other => other.map_err(wl_err)?,
+        }
+        wait_events(conn, queue, None, PUMP_WAIT);
+        queue.dispatch_pending(state).map_err(wl_err)?;
+    }
+    Ok(())
+}
+
+fn wait_configured(
+    conn: &Connection,
+    queue: &mut EventQueue<AppState>,
+    state: &mut AppState,
+) -> Result<bool, OverlayError> {
+    while !state.configured && !state.should_close && !shutdown_requested() {
+        pump(conn, queue, state)?;
+    }
+    Ok(state.configured && !state.should_close && !shutdown_requested())
+}
+
+fn not_shown() -> Result<(), OverlayError> {
+    if shutdown_requested() {
+        Ok(())
+    } else {
+        Err(OverlayError::Wayland("the compositor closed the overlay".into()))
+    }
 }
 
 struct PointerAction {
@@ -226,7 +265,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     let display = std::env::var("WAYLAND_DISPLAY")
         .map_err(|_| OverlayError::Wayland("WAYLAND_DISPLAY is not set".into()))?;
     let runtime_dir = std::env::var("XDG_RUNTIME_DIR").ok();
-    let _lock = InstanceLock::acquire(runtime_dir.as_deref(), &display)?;
+    let lock = InstanceLock::acquire(runtime_dir.as_deref(), &display)?;
     let fonts = config.fonts.clone();
     let text_thread = thread::spawn(move || TextRenderer::new(&fonts));
 
@@ -270,8 +309,8 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
                 None,
                 &qh,
             );
-            while !state.configured && !shutdown_requested() {
-                queue.blocking_dispatch(&mut state).map_err(wl_err)?;
+            if !wait_configured(&conn, &mut queue, &mut state)? {
+                return not_shown();
             }
             let tiny = Memfd::new(4).map_err(wl_err)?;
             let tiny_pool = shm.create_pool(tiny.fd(), 4, &qh, ());
@@ -315,8 +354,8 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
                 Some(&target_output.output),
                 &qh,
             );
-            while !state.configured && !shutdown_requested() {
-                queue.blocking_dispatch(&mut state).map_err(wl_err)?;
+            if !wait_configured(&conn, &mut queue, &mut state)? {
+                return not_shown();
             }
             created
         }
@@ -363,6 +402,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     let mut rescan_at: Option<Instant> = None;
     let mut pending_start_ocr = false;
     let mut force_rescan = false;
+    let mut failures = 0;
     let mut monitor_switch = false;
     let mut hypr = HyprWatcher::connect();
 
@@ -375,6 +415,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
                 HyprEventKind::MonitorChanged => {
                     stop.store(true, Ordering::Relaxed);
                     reading = false;
+                    pending_start_ocr = false;
                     session.lines.clear();
                     session.refresh();
                     force_rescan = true;
@@ -384,6 +425,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
                 HyprEventKind::ClearAndRescan => {
                     stop.store(true, Ordering::Relaxed);
                     reading = false;
+                    pending_start_ocr = false;
                     session.lines.clear();
                     session.refresh();
                     force_rescan = true;
@@ -400,10 +442,33 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
             }
         }
 
+        if std::mem::take(&mut state.resized) {
+            if let (Some(vp), Some((lw, lh))) = (overlay.viewport.as_ref(), state.logical_size) {
+                vp.set_destination(lw as i32, lh as i32);
+            }
+            scale = compute_scale(&state, &frame, &target_output);
+            dpi = 96.0 * scale;
+            set_input_region(&compositor, &overlay.surface, &qh, last_bar, scale);
+            overlay.surface.commit();
+            stop.store(true, Ordering::Relaxed);
+            reading = false;
+            pending_start_ocr = false;
+            session.lines.clear();
+            session.refresh();
+            force_rescan = true;
+            rescan_at = Some(Instant::now() + WORKSPACE_RESCAN_DELAY);
+        }
+
         for key in std::mem::take(&mut state.pending_keys) {
             touched = Instant::now();
             match key {
                 Key::Close => open = false,
+                Key::Go { .. }
+                    if session.scene.chosen().is_some() && state.virtual_pointer_mgr.is_none() =>
+                {
+                    session.scene.add_notice("this compositor does not let Ayn move the pointer".into());
+                    session.refresh();
+                }
                 Key::Go { click } => {
                     target = session.scene.chosen();
                     clicks = click && target.is_some();
@@ -436,35 +501,37 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
             && Instant::now() >= when
         {
             rescan_at = None;
-            let mut switched_output = false;
-            if monitor_switch {
+            let next = monitor_switch.then(|| choose_output_idx(&state)).flatten();
+            let current = || state.outputs.iter().position(|o| o.output == target_output.output);
+            let wanted =
+                next.or_else(current).map_or_else(|| target_output.clone(), |i| state.outputs[i].clone());
+            let switched_output = wanted.output != target_output.output;
+
+            let hidden = session.scene.has_matches().then(|| session.hide_matches());
+            last_bar = session.scene.bar_outer();
+            set_input_region(&compositor, &overlay.surface, &qh, last_bar, scale);
+            let areas = session.scene.take_damage();
+            dbuf.present(&conn, &mut queue, &mut state, &overlay.surface, session.scene.pixels(), &areas)?;
+
+            let captured = capture_target(&conn, &state, &wanted);
+            if captured.is_ok() {
                 monitor_switch = false;
-                if let Some(idx) = choose_output_idx(&state)
-                    && state.outputs[idx].output != target_output.output
-                {
-                    target_output = state.outputs[idx].clone();
-                    switched_output = true;
-                }
-            }
-
-            // If visible highlights exist on a CheckRescan / PrimarySelection rescan, clear them
-            // before re-capturing so translucent tint does not degrade OCR accuracy.
-            if !force_rescan && session.scene.chosen().is_some() {
-                session.lines.clear();
+                failures = 0;
+            } else if failures < CAPTURE_RETRIES {
+                failures += 1;
+                rescan_at = Some(Instant::now() + WORKSPACE_RESCAN_DELAY);
+            } else {
+                failures = 0;
+                session.scene.add_notice("could not read the screen".into());
                 session.refresh();
-                let areas = session.scene.take_damage();
-                if !areas.is_empty() {
-                    dbuf.present(&conn, &mut queue, &mut state, &overlay.surface, session.scene.pixels(), &areas)?;
-                }
             }
-
-            let bar_ignore = last_bar;
-            if let Ok(mut new_frame) = capture_target(&conn, &state, &target_output)
-                && (force_rescan || switched_output || frame_changed(&frame, &new_frame, bar_ignore))
-            {
-                // Blank Ayn's own bar from the rescan frame so OCR never matches the query text.
+            let changed = captured.ok().filter(|new| {
+                force_rescan || switched_output || frame_changed(&frame, new, last_bar)
+            });
+            if let Some(mut new_frame) = changed {
+                target_output = wanted;
                 if !switched_output {
-                    mask_rect(&mut new_frame, bar_ignore);
+                    mask_rect(&mut new_frame, last_bar);
                 }
                 force_rescan = false;
                 stop.store(true, Ordering::Relaxed);
@@ -489,9 +556,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
                         ),
                     );
                     old_overlay.destroy();
-                    while !state.configured && !state.should_close && !shutdown_requested() {
-                        queue.blocking_dispatch(&mut state).map_err(wl_err)?;
-                    }
+                    wait_configured(&conn, &mut queue, &mut state)?;
                     if let (Some(vp), Some((lw, lh))) = (overlay.viewport.as_ref(), state.logical_size) {
                         vp.set_destination(lw as i32, lh as i32);
                     }
@@ -515,6 +580,8 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
                     &[monitor],
                 )?;
                 pending_start_ocr = true;
+            } else if let Some(hidden) = hidden {
+                session.show_matches(hidden);
             }
         }
 
@@ -581,6 +648,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
             let left = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
             wait_events(&conn, &mut queue, None, left.min(20));
         }
+        clicks = state.pressed.is_empty();
     }
 
     overlay.destroy();
@@ -609,6 +677,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
         send_virtual_pointer(&conn, mgr, &seat, &target_output.output, &qh, action);
     }
 
+    drop(lock);
     let deadline = Instant::now() + LINGER;
     while events.recv_deadline(deadline).is_ok_and(|e| !matches!(e, ReadEvent::Done)) {}
     if sent { Ok(()) } else { Err(OverlayError::Copy) }

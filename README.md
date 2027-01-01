@@ -101,7 +101,8 @@ Copied text is the one thing that stays. A small helper that never sees the scre
 1. It finds only text that is showing in a window, not what you would have to scroll to. On X11, the picture is frozen while Ayn is open; on Wayland, the overlay is transparent so the screen stays live.
 2. Very small or barely visible text can be misread. A few words in tight badges and a few short Arabic phrases are missed.
 3. On X11, it closes when a screen locker starts (not implemented on Wayland). On both, it closes after two minutes without typing.
-4. On Wayland, `Ctrl+O` (other windows) and Xresources color names are not supported. Compositors must support `zwlr_layer_shell_v1` and `zwlr_screencopy_manager_v1` (or `ext_image_copy_capture_manager_v1`).
+4. On Wayland, `Ctrl+O` (other windows) and Xresources color names are not supported. Compositors must support `zwlr_layer_shell_v1` and `zwlr_screencopy_manager_v1` (or `ext_image_copy_capture_manager_v1`). Going to a match also needs `zwlr_virtual_pointer_manager_v1`.
+5. On Wayland, when the screen changes while Ayn is open, it reads the screen again but not the part under its own bar.
 
 ## Development
 

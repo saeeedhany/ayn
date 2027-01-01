@@ -80,8 +80,8 @@ pub struct AppState {
     pub preferred_scale_120: Option<u32>,
     pub entered_output: Option<wl_output::WlOutput>,
 
-    pub had_focus: bool,
     pub should_close: bool,
+    pub resized: bool,
     pub buf_busy: [bool; 2],
 
     ext_offers: Vec<(ext_data_control_offer_v1::ExtDataControlOfferV1, Vec<String>)>,
@@ -121,8 +121,8 @@ impl AppState {
             logical_size: None,
             preferred_scale_120: None,
             entered_output: None,
-            had_focus: false,
             should_close: false,
+            resized: false,
             buf_busy: [false, false],
             ext_offers: Vec::new(),
             wlr_offers: Vec::new(),
@@ -174,6 +174,20 @@ impl AppState {
                 offer.destroy();
             }
         }
+    }
+
+    fn release_keys(&mut self) {
+        self.repeat.current = None;
+        self.pressed.clear();
+        self.ctrl = false;
+        self.alt = false;
+        self.shift = false;
+        self.super_held = false;
+    }
+
+    fn set_logical_size(&mut self, size: (u32, u32)) {
+        self.resized |= self.logical_size.is_some_and(|old| old != size);
+        self.logical_size = Some(size);
     }
 
     pub fn repeat_timeout_ms(&self) -> Option<i32> {
@@ -366,7 +380,7 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for AppState {
             zwlr_layer_surface_v1::Event::Configure { serial, width, height } => {
                 layer_surface.ack_configure(serial);
                 if width > 0 && height > 0 {
-                    state.logical_size = Some((width, height));
+                    state.set_logical_size((width, height));
                 }
                 state.configured = true;
             }
@@ -436,10 +450,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for AppState {
                     state.xkb_state = Some(xkb::State::new(&keymap));
                 }
             }
-            wl_keyboard::Event::Enter { .. } => {
-                state.had_focus = true;
-            }
-            wl_keyboard::Event::Leave { .. } => {}
+            wl_keyboard::Event::Leave { .. } => state.release_keys(),
             wl_keyboard::Event::Modifiers {
                 mods_depressed,
                 mods_latched,
@@ -658,5 +669,33 @@ impl Dispatch<zwlr_data_control_offer_v1::ZwlrDataControlOfferV1, ()> for AppSta
         {
             mimes.push(mime_type);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn losing_focus_releases_held_keys() {
+        let mut state = AppState::new();
+        state.repeat.rate = 25;
+        state.repeat.current = Some((xkb::Keycode::new(38), Instant::now()));
+        state.pressed.insert(30);
+        state.ctrl = true;
+        state.release_keys();
+        assert_eq!(state.repeat_timeout_ms(), None);
+        assert!(state.pressed.is_empty());
+        assert!(!state.ctrl);
+    }
+
+    #[test]
+    fn only_a_later_size_change_counts_as_resized() {
+        let mut state = AppState::new();
+        state.set_logical_size((1280, 720));
+        state.set_logical_size((1280, 720));
+        assert!(!state.resized);
+        state.set_logical_size((640, 360));
+        assert!(state.resized);
     }
 }

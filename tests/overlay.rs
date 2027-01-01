@@ -461,6 +461,37 @@ fn killed_process_frees_keyboard() {
 }
 
 #[test]
+fn sigterm_closes_x11_overlay_and_frees_keyboard() {
+    let desk = Desk::new(&words(), "us");
+    let child = desk.launch();
+    assert!(!desk.keyboard_is_free());
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+    assert!(ends(child).success());
+    assert!(desk.keyboard_is_free());
+}
+
+#[test]
+fn sigterm_closes_x11_clipboard_helper() {
+    use std::io::{Read, Write};
+    let desk = Desk::new(&words(), "us");
+    let mut child = desk
+        .command(env!("CARGO_BIN_EXE_ayn"))
+        .arg("--hold-clipboard")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"secret").unwrap();
+    child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+    let atom = desk.atom("CLIPBOARD");
+    let owner = desk.conn.get_selection_owner(atom).unwrap().reply().unwrap().owner;
+    assert_ne!(owner, 0);
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+    assert!(ends(child).success());
+    wait_for(|| (desk.conn.get_selection_owner(atom).unwrap().reply().unwrap().owner == 0).then_some(()));
+}
+
+#[test]
 fn memory_is_private() {
     use std::os::unix::fs::MetadataExt;
     let desk = Desk::new(&words(), "us");

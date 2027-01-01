@@ -75,35 +75,52 @@ pub fn hold() -> Result<(), Box<dyn std::error::Error>> {
     let mut out = io::stdout();
     out.write_all(b"\n")?;
     out.flush()?;
-    loop {
-        match conn.wait_for_event()? {
-            Event::SelectionClear(_) => return Ok(()),
-            Event::SelectionRequest(ask) => {
-                let into = if ask.property == NONE { ask.target } else { ask.property };
-                let to = ask.requestor;
-                let replace = PropMode::REPLACE;
-                let known = ask.target == targets || kinds.contains(&ask.target);
-                if ask.target == targets {
-                    let all = [&[targets], &kinds[..]].concat();
-                    conn.change_property32(replace, to, into, AtomEnum::ATOM, &all)?;
-                } else if known {
-                    conn.change_property8(replace, to, into, ask.target, &text)?;
+    while !crate::overlay::shutdown_requested() {
+        while let Some(event) = conn.poll_for_event()? {
+            match event {
+                Event::SelectionClear(_) => return Ok(()),
+                Event::SelectionRequest(ask) => {
+                    let into = if ask.property == NONE { ask.target } else { ask.property };
+                    let to = ask.requestor;
+                    let replace = PropMode::REPLACE;
+                    let known = ask.target == targets || kinds.contains(&ask.target);
+                    if ask.target == targets {
+                        let all = [&[targets], &kinds[..]].concat();
+                        conn.change_property32(replace, to, into, AtomEnum::ATOM, &all)?;
+                    } else if known {
+                        conn.change_property8(replace, to, into, ask.target, &text)?;
+                    }
+                    let answer = SelectionNotifyEvent {
+                        response_type: SELECTION_NOTIFY_EVENT,
+                        sequence: 0,
+                        time: ask.time,
+                        requestor: to,
+                        selection: ask.selection,
+                        target: ask.target,
+                        property: if known { into } else { NONE },
+                    };
+                    conn.send_event(false, to, EventMask::NO_EVENT, answer)?;
+                    conn.flush()?;
                 }
-                let answer = SelectionNotifyEvent {
-                    response_type: SELECTION_NOTIFY_EVENT,
-                    sequence: 0,
-                    time: ask.time,
-                    requestor: to,
-                    selection: ask.selection,
-                    target: ask.target,
-                    property: if known { into } else { NONE },
-                };
-                conn.send_event(false, to, EventMask::NO_EVENT, answer)?;
-                conn.flush()?;
+                _ => {}
             }
-            _ => {}
+        }
+        conn.flush()?;
+        use std::os::fd::AsRawFd as _;
+        let mut pfd = libc::pollfd {
+            fd: conn.stream().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let n = unsafe { libc::poll(&mut pfd, 1, -1) };
+        if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return Err(io::Error::last_os_error().into());
+        }
+        if (pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0 {
+            return Ok(());
         }
     }
+    Ok(())
 }
 
 #[cfg(not(feature = "x11"))]

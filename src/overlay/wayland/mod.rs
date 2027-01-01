@@ -27,7 +27,7 @@ use zeroize::Zeroizing;
 use self::buffer::DoubleBuffer;
 use self::hyprland::{HyprEventKind, HyprWatcher, hyprland_focused_monitor};
 use self::lock::InstanceLock;
-use self::selection::{frame_changed, normalize_auto_query, paste_from_offer};
+use self::selection::{frame_changed, mask_rect, paste_from_offer};
 use self::state::{AppState, OutputInfo};
 use crate::capture::wayland::{capture_output_ext, capture_output_wlr};
 use crate::clipboard;
@@ -56,13 +56,13 @@ fn wl_err(e: impl std::fmt::Display) -> OverlayError {
 fn capture_target(
     conn: &Connection,
     state: &AppState,
-    output: &wl_output::WlOutput,
+    output: &OutputInfo,
 ) -> Result<Frame, OverlayError> {
     let shm = state.shm.as_ref().ok_or_else(|| OverlayError::Wayland("missing wl_shm".into()))?;
     if let Some(wlr) = state.screencopy.as_ref() {
-        Ok(capture_output_wlr(conn, shm, wlr, output)?)
+        Ok(capture_output_wlr(conn, shm, wlr, &output.output, output.transform)?)
     } else if let (Some(ext_mgr), Some(ext_src)) = (state.ext_capture.as_ref(), state.ext_source.as_ref()) {
-        Ok(capture_output_ext(conn, shm, ext_mgr, ext_src, output)?)
+        Ok(capture_output_ext(conn, shm, ext_mgr, ext_src, &output.output)?)
     } else {
         Err(OverlayError::Wayland(
             "compositor does not support zwlr_screencopy_manager_v1 or ext_image_copy_capture_manager_v1".into(),
@@ -225,7 +225,8 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     let begun = Instant::now();
     let display = std::env::var("WAYLAND_DISPLAY")
         .map_err(|_| OverlayError::Wayland("WAYLAND_DISPLAY is not set".into()))?;
-    let _lock = InstanceLock::acquire(&display)?;
+    let runtime_dir = std::env::var("XDG_RUNTIME_DIR").ok();
+    let _lock = InstanceLock::acquire(runtime_dir.as_deref(), &display)?;
     let fonts = config.fonts.clone();
     let text_thread = thread::spawn(move || TextRenderer::new(&fonts));
 
@@ -300,7 +301,7 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
         }
     };
 
-    let mut frame = Arc::new(capture_target(&conn, &state, &target_output.output)?);
+    let mut frame = Arc::new(capture_target(&conn, &state, &target_output)?);
 
     let mut overlay = match probe.take() {
         Some(existing) => existing,
@@ -359,17 +360,11 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
     let mut target = None;
     let mut clicks = false;
     let mut copied: Option<Zeroizing<String>> = None;
-    let mut last_auto_query = Zeroizing::new(String::new());
     let mut rescan_at: Option<Instant> = None;
     let mut pending_start_ocr = false;
     let mut force_rescan = false;
     let mut monitor_switch = false;
     let mut hypr = HyprWatcher::connect();
-
-    // Ignore pre-existing primary selection delivered during startup roundtrips.
-    let _ = queue.dispatch_pending(&mut state);
-    state.primary_changed = false;
-    state.track_primary = true;
 
     while open && !state.should_close && !shutdown_requested() {
         queue.dispatch_pending(&mut state).map_err(wl_err)?;
@@ -405,23 +400,6 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
             }
         }
 
-        if state.primary_changed {
-            state.primary_changed = false;
-            if let Some(pasted) = paste_from_offer(&conn, state.primary.as_ref())
-                && let Some(query) = normalize_auto_query(&pasted)
-                && query != *last_auto_query
-            {
-                touched = Instant::now();
-                session.input.apply(Edit::End);
-                session.input.apply(Edit::DeleteToStart);
-                session.input.apply(Edit::Insert(query.clone()));
-                session.ask();
-                last_auto_query = Zeroizing::new(query);
-                let soon = Instant::now() + RESCAN_DEBOUNCE;
-                rescan_at = Some(rescan_at.map_or(soon, |old| old.max(soon)));
-            }
-        }
-
         for key in std::mem::take(&mut state.pending_keys) {
             touched = Instant::now();
             match key {
@@ -442,15 +420,11 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
                 }
                 Key::Choose { back } => session.choose(back),
                 Key::Edit(edit) => {
-                    last_auto_query.clear();
-                    rescan_at = None;
                     session.edit(edit);
                 }
                 Key::Paste { clipboard } => {
                     let offer = if clipboard { state.selection.as_ref() } else { state.primary.as_ref() };
                     if let Some(pasted) = paste_from_offer(&conn, offer) {
-                        last_auto_query.clear();
-                        rescan_at = None;
                         session.edit(Edit::Insert(pasted.to_string()));
                     }
                 }
@@ -484,10 +458,14 @@ pub fn run(config: Config) -> Result<(), OverlayError> {
                 }
             }
 
-            let bar_ignore = session.scene.bar_outer();
-            if let Ok(new_frame) = capture_target(&conn, &state, &target_output.output)
+            let bar_ignore = last_bar;
+            if let Ok(mut new_frame) = capture_target(&conn, &state, &target_output)
                 && (force_rescan || switched_output || frame_changed(&frame, &new_frame, bar_ignore))
             {
+                // Blank Ayn's own bar from the rescan frame so OCR never matches the query text.
+                if !switched_output {
+                    mask_rect(&mut new_frame, bar_ignore);
+                }
                 force_rescan = false;
                 stop.store(true, Ordering::Relaxed);
                 reading = false;

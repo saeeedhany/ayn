@@ -14,7 +14,7 @@ The name is two Arabic words at once: عين, the eye that looks, and أين, th
 
 ## Install
 
-Ayn needs Linux with X11 or Wayland (wlroots/ext compositors such as Hyprland, Sway, labwc, river or niri).
+Ayn needs Linux with X11 or Wayland (wlroots/ext compositors such as Hyprland, Sway, labwc, river or niri). GNOME is not supported because it lacks `wlr-layer-shell`.
 
 On Arch, from the AUR:
 
@@ -98,9 +98,9 @@ Copied text is the one thing that stays. A small helper that never sees the scre
 
 ## Limits
 
-1. It finds only text that is showing in a window, not what you would have to scroll to, and the picture is frozen while Ayn is open.
+1. It finds only text that is showing in a window, not what you would have to scroll to. On X11, the picture is frozen while Ayn is open; on Wayland, the overlay is transparent so the screen stays live.
 2. Very small or barely visible text can be misread. A few words in tight badges and a few short Arabic phrases are missed.
-3. It closes when a screen locker starts, or after two minutes without typing.
+3. On X11, it closes when a screen locker starts (not implemented on Wayland). On both, it closes after two minutes without typing.
 4. On Wayland, `Ctrl+O` (other windows) and Xresources color names are not supported. Compositors must support `zwlr_layer_shell_v1` and `zwlr_screencopy_manager_v1` (or `ext_image_copy_capture_manager_v1`).
 
 ## Development

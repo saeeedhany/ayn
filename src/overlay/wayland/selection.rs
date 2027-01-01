@@ -10,7 +10,6 @@ use crate::clipboard;
 use crate::{Frame, Rect};
 
 pub const PASTE_TIMEOUT: i32 = 250;
-pub const MAX_AUTO_QUERY_CHARS: usize = 128;
 
 pub enum OfferHandle {
     Ext { offer: ext_data_control_offer_v1::ExtDataControlOfferV1, mimes: Vec<String> },
@@ -118,14 +117,18 @@ pub fn paste_from_offer(conn: &Connection, offer: Option<&OfferHandle>) -> Optio
     (!clean.is_empty()).then_some(clean)
 }
 
-pub fn normalize_auto_query(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
+pub fn mask_rect(frame: &mut Frame, rect: Rect) {
+    let area = rect.intersect(&frame.bounds());
+    if area.is_empty() {
+        return;
     }
-    let capped: String = trimmed.chars().take(MAX_AUTO_QUERY_CHARS).collect();
-    let capped = capped.trim();
-    (!capped.is_empty()).then(|| capped.to_string())
+    let stride = frame.width as usize * 4;
+    for y in area.y as usize..area.bottom() as usize {
+        let span = y * stride + area.x as usize * 4..y * stride + area.right() as usize * 4;
+        for px in frame.bgrx[span].as_chunks_mut::<4>().0 {
+            *px = [0, 0, 0, 255];
+        }
+    }
 }
 
 pub fn frame_changed(old: &Frame, new: &Frame, ignore: Rect) -> bool {
@@ -166,11 +169,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_auto_query_from_selection() {
-        assert_eq!(normalize_auto_query("   "), None);
-        assert_eq!(normalize_auto_query("  hello world  ").as_deref(), Some("hello world"));
-        let long = "a".repeat(200);
-        assert_eq!(normalize_auto_query(&long).unwrap().len(), MAX_AUTO_QUERY_CHARS);
+    fn mask_rect_blanks_only_the_bar() {
+        let mut frame = Frame::filled(100, 60, [200, 150, 100]);
+        mask_rect(&mut frame, Rect::new(0, 0, 100, 20));
+        let px = |x: usize, y: usize| {
+            let i = (y * 100 + x) * 4;
+            [frame.bgrx[i], frame.bgrx[i + 1], frame.bgrx[i + 2], frame.bgrx[i + 3]]
+        };
+        assert_eq!(px(10, 5), [0, 0, 0, 255]);
+        assert_eq!(px(99, 19), [0, 0, 0, 255]);
+        assert_eq!(px(10, 20), [100, 150, 200, 255]);
+        assert_eq!(px(50, 40), [100, 150, 200, 255]);
     }
 
     #[test]

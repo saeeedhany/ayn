@@ -16,7 +16,7 @@ use x11rb::{COPY_DEPTH_FROM_PARENT, CURRENT_TIME, NONE};
 use xkbcommon::xkb;
 use zeroize::Zeroizing;
 
-use super::{Key, OverlayError, Session, decode_key};
+use super::{Key, OverlayError, Session, decode_key, shutdown_requested};
 use crate::capture::capture;
 use crate::clipboard;
 use crate::config::Config;
@@ -134,6 +134,9 @@ fn grab_keyboard(conn: &XCBConnection, root: u32) -> Result<(), OverlayError> {
     let start = Instant::now();
     let mut released = start;
     loop {
+        if shutdown_requested() {
+            return Err(OverlayError::KeyboardBusy);
+        }
         let mode = GrabMode::ASYNC;
         let reply = conn.grab_keyboard(false, root, CURRENT_TIME, mode, mode)?.reply()?;
         if reply.status == GrabStatus::SUCCESS {
@@ -165,7 +168,7 @@ struct Start {
 fn keys_are_up(conn: &XCBConnection) -> Result<bool, OverlayError> {
     let start = Instant::now();
     while conn.query_keymap()?.reply()?.keys.iter().any(|k| *k != 0) {
-        if start.elapsed() > RELEASE_LIMIT {
+        if shutdown_requested() || start.elapsed() > RELEASE_LIMIT {
             return Ok(false);
         }
         thread::sleep(Duration::from_millis(5));
@@ -325,7 +328,7 @@ fn open(config: Config, start: Start) -> Result<Option<Start>, OverlayError> {
     let mut clicks = false;
     let mut copied = None;
     let mut jump = None;
-    while open {
+    while open && !shutdown_requested() {
         while let Some(event) = waiting.take().map_or_else(|| conn.poll_for_event(), |e| Ok(Some(e)))? {
             match event {
                 Event::KeyPress(e) => {
@@ -385,7 +388,7 @@ fn open(config: Config, start: Start) -> Result<Option<Start>, OverlayError> {
         if !areas.is_empty() {
             window.present(&session.scene, &areas)?;
         }
-        if open {
+        if open && !shutdown_requested() {
             let left = idle.map(|i| i.saturating_sub(touched.elapsed()).as_millis() as i32 + 1);
             let busy = reading || session.others.is_reading();
             let timeout = if busy { READ_POLL } else { left.unwrap_or(-1) };
@@ -425,7 +428,7 @@ fn open(config: Config, start: Start) -> Result<Option<Start>, OverlayError> {
     drop(session);
     drop(window);
     let sent = copied.is_none_or(|text| clipboard::give_with(&text, clipboard::HOLD).is_ok());
-    if clicks {
+    if clicks && !shutdown_requested() {
         click(&conn, root)?;
         conn.ungrab_keyboard(CURRENT_TIME)?;
         conn.sync()?;

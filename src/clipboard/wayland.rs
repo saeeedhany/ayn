@@ -200,6 +200,18 @@ impl Dispatch<zwlr_data_control_source_v1::ZwlrDataControlSourceV1, ()> for Hold
     }
 }
 
+pub fn should_stop_on_poll(revents: i16) -> bool {
+    (revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0
+}
+
+fn is_transient_wayland_err(err: &wayland_client::backend::WaylandError) -> bool {
+    matches!(
+        err,
+        wayland_client::backend::WaylandError::Io(e)
+            if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted)
+    )
+}
+
 pub fn hold() -> Result<(), Box<dyn std::error::Error>> {
     use std::io::Read as _;
     let mut text = Zeroizing::new(Vec::with_capacity(1 << 16));
@@ -253,8 +265,12 @@ pub fn hold() -> Result<(), Box<dyn std::error::Error>> {
     out.flush()?;
     while !state.cancelled && !crate::overlay::shutdown_requested() {
         let deadline = Instant::now() + Duration::from_secs(1);
-        let _ = queue.dispatch_pending(&mut state);
-        let _ = conn.flush();
+        queue.dispatch_pending(&mut state)?;
+        if let Err(err) = conn.flush()
+            && !is_transient_wayland_err(&err)
+        {
+            break;
+        }
         if let Some(guard) = queue.prepare_read() {
             use std::os::fd::AsRawFd;
             let wait = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
@@ -264,10 +280,22 @@ pub fn hold() -> Result<(), Box<dyn std::error::Error>> {
                 revents: 0,
             };
             let n = unsafe { libc::poll(&mut pfd, 1, wait) };
-            if n > 0 && (pfd.revents & libc::POLLIN) != 0 {
-                let _ = guard.read();
+            if n < 0 {
+                drop(guard);
+                if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                    break;
+                }
+            } else if n > 0 && (pfd.revents & libc::POLLIN) != 0 {
+                if let Err(err) = guard.read()
+                    && !is_transient_wayland_err(&err)
+                {
+                    break;
+                }
             } else {
                 drop(guard);
+                if n > 0 && should_stop_on_poll(pfd.revents) {
+                    break;
+                }
             }
         }
         if crate::overlay::shutdown_requested() {
@@ -293,5 +321,15 @@ mod tests {
     fn sanitizes_pasted_text_to_one_line() {
         assert_eq!(sanitize_paste(b"hello\tworld\nsecond"), "hello world");
         assert_eq!(sanitize_paste("مرحبا\x07!".as_bytes()), "مرحبا !");
+    }
+
+    #[test]
+    fn stops_on_hangup_or_poll_error() {
+        assert!(!should_stop_on_poll(0));
+        assert!(!should_stop_on_poll(libc::POLLIN));
+        assert!(should_stop_on_poll(libc::POLLHUP));
+        assert!(should_stop_on_poll(libc::POLLERR));
+        assert!(should_stop_on_poll(libc::POLLNVAL));
+        assert!(should_stop_on_poll(libc::POLLIN | libc::POLLHUP));
     }
 }

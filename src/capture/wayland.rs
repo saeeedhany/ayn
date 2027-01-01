@@ -98,10 +98,11 @@ pub fn apply_transform(frame: Frame, transform: wl_output::Transform) -> Result<
     let mut out = vec![0u8; frame.bgrx.len()];
     for y in 0..h {
         for x in 0..w {
+            // Per Wayland wl_output::transform, _90 / _270 are counter-clockwise rotations.
             let (dx, dy) = match transform {
-                wl_output::Transform::_90 => (h - 1 - y, x),
+                wl_output::Transform::_90 => (y, w - 1 - x),
                 wl_output::Transform::_180 => (w - 1 - x, h - 1 - y),
-                wl_output::Transform::_270 => (y, w - 1 - x),
+                wl_output::Transform::_270 => (h - 1 - y, x),
                 wl_output::Transform::Flipped => (w - 1 - x, y),
                 wl_output::Transform::Flipped90 => (y, x),
                 wl_output::Transform::Flipped180 => (x, h - 1 - y),
@@ -261,6 +262,7 @@ pub fn capture_output_wlr(
     shm: &wl_shm::WlShm,
     manager: &zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
     output: &wl_output::WlOutput,
+    transform: wl_output::Transform,
 ) -> Result<Frame, CaptureError> {
     let mut queue: EventQueue<WlrState> = conn.new_event_queue();
     let qh = queue.handle();
@@ -302,6 +304,7 @@ pub fn capture_output_wlr(
         Err(CaptureError::Wayland("compositor refused screen capture".into()))
     } else if let (Some(spec), Some(m)) = (state.spec, mem.as_ref()) {
         convert_to_bgrx(m.bytes(), spec.width, spec.height, spec.stride, spec.format, state.y_invert)
+            .and_then(|f| apply_transform(f, transform))
     } else {
         Err(CaptureError::Unsupported)
     };
@@ -493,7 +496,7 @@ struct LiveState {
     wlr: Option<zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1>,
     ext_mgr: Option<ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1>,
     ext_src: Option<ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1>,
-    outputs: Vec<(wl_output::WlOutput, Option<String>)>,
+    outputs: Vec<(wl_output::WlOutput, Option<String>, wl_output::Transform)>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for LiveState {
@@ -519,7 +522,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for LiveState {
                 }
                 "wl_output" => {
                     let out = registry.bind(name, version.min(4), qh, state.outputs.len());
-                    state.outputs.push((out, None));
+                    state.outputs.push((out, None, wl_output::Transform::Normal));
                 }
                 _ => {}
             }
@@ -572,10 +575,11 @@ impl Dispatch<wl_output::WlOutput, usize> for LiveState {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_output::Event::Name { name } = event
-            && let Some(entry) = state.outputs.get_mut(*idx)
-        {
-            entry.1 = Some(name);
+        let Some(entry) = state.outputs.get_mut(*idx) else { return };
+        match event {
+            wl_output::Event::Name { name } => entry.1 = Some(name),
+            wl_output::Event::Geometry { transform: WEnum::Value(t), .. } => entry.2 = t,
+            _ => {}
         }
     }
 }
@@ -596,9 +600,9 @@ pub fn capture_first() -> Result<Frame, CaptureError> {
     queue.roundtrip(&mut state).map_err(wl_err)?;
     queue.roundtrip(&mut state).map_err(wl_err)?;
     let shm = state.shm.as_ref().ok_or(CaptureError::Unsupported)?;
-    let output = &state.outputs.first().ok_or(CaptureError::Unsupported)?.0;
+    let (output, _, transform) = state.outputs.first().ok_or(CaptureError::Unsupported)?;
     if let Some(wlr) = state.wlr.as_ref() {
-        capture_output_wlr(&conn, shm, wlr, output)
+        capture_output_wlr(&conn, shm, wlr, output, *transform)
     } else if let (Some(ext_mgr), Some(ext_src)) = (state.ext_mgr.as_ref(), state.ext_src.as_ref()) {
         capture_output_ext(&conn, shm, ext_mgr, ext_src, output)
     } else {
@@ -670,23 +674,54 @@ mod tests {
 
     #[test]
     fn applies_output_transforms() {
-        // 2x1 frame: [pixel A, pixel B]
+        // Non-symmetric 3x2 frame:
+        //   [1, 2, 3]
+        //   [4, 5, 6]
+        let ids = |f: &Frame| -> Vec<u8> { f.bgrx.as_chunks::<4>().0.iter().map(|p| p[0]).collect() };
         let make = || Frame {
-            width: 2,
-            height: 1,
-            bgrx: vec![1, 2, 3, 255, 4, 5, 6, 255],
+            width: 3,
+            height: 2,
+            bgrx: [1u8, 2, 3, 4, 5, 6].into_iter().flat_map(|v| [v, 0, 0, 255]).collect(),
         };
+        // 90 deg CCW:
+        //   [3, 6]
+        //   [2, 5]
+        //   [1, 4]
         let r90 = apply_transform(make(), wl_output::Transform::_90).unwrap();
-        assert_eq!((r90.width, r90.height), (1, 2));
-        assert_eq!(r90.bgrx, [1, 2, 3, 255, 4, 5, 6, 255]);
+        assert_eq!((r90.width, r90.height, ids(&r90)), (2, 3, vec![3, 6, 2, 5, 1, 4]));
+        // 180 deg:
+        //   [6, 5, 4]
+        //   [3, 2, 1]
         let r180 = apply_transform(make(), wl_output::Transform::_180).unwrap();
-        assert_eq!((r180.width, r180.height), (2, 1));
-        assert_eq!(r180.bgrx, [4, 5, 6, 255, 1, 2, 3, 255]);
+        assert_eq!((r180.width, r180.height, ids(&r180)), (3, 2, vec![6, 5, 4, 3, 2, 1]));
+        // 270 deg CCW (90 deg CW):
+        //   [4, 1]
+        //   [5, 2]
+        //   [6, 3]
         let r270 = apply_transform(make(), wl_output::Transform::_270).unwrap();
-        assert_eq!((r270.width, r270.height), (1, 2));
-        assert_eq!(r270.bgrx, [4, 5, 6, 255, 1, 2, 3, 255]);
-        let flipped = apply_transform(make(), wl_output::Transform::Flipped).unwrap();
-        assert_eq!(flipped.bgrx, [4, 5, 6, 255, 1, 2, 3, 255]);
+        assert_eq!((r270.width, r270.height, ids(&r270)), (2, 3, vec![4, 1, 5, 2, 6, 3]));
+        // Flipped (horizontal):
+        //   [3, 2, 1]
+        //   [6, 5, 4]
+        let fl = apply_transform(make(), wl_output::Transform::Flipped).unwrap();
+        assert_eq!((fl.width, fl.height, ids(&fl)), (3, 2, vec![3, 2, 1, 6, 5, 4]));
+        // Flipped90 (flip then 90 CCW):
+        //   [1, 4]
+        //   [2, 5]
+        //   [3, 6]
+        let fl90 = apply_transform(make(), wl_output::Transform::Flipped90).unwrap();
+        assert_eq!((fl90.width, fl90.height, ids(&fl90)), (2, 3, vec![1, 4, 2, 5, 3, 6]));
+        // Flipped180 (flip then 180 = vertical flip):
+        //   [4, 5, 6]
+        //   [1, 2, 3]
+        let fl180 = apply_transform(make(), wl_output::Transform::Flipped180).unwrap();
+        assert_eq!((fl180.width, fl180.height, ids(&fl180)), (3, 2, vec![4, 5, 6, 1, 2, 3]));
+        // Flipped270 (flip then 270 CCW):
+        //   [6, 3]
+        //   [5, 2]
+        //   [4, 1]
+        let fl270 = apply_transform(make(), wl_output::Transform::Flipped270).unwrap();
+        assert_eq!((fl270.width, fl270.height, ids(&fl270)), (2, 3, vec![6, 3, 5, 2, 4, 1]));
     }
 
     #[test]

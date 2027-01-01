@@ -37,6 +37,7 @@ pub struct OutputInfo {
     pub output: wl_output::WlOutput,
     pub name: Option<String>,
     pub scale: i32,
+    pub transform: wl_output::Transform,
     pub width: i32,
     pub height: i32,
 }
@@ -87,8 +88,6 @@ pub struct AppState {
     wlr_offers: Vec<(zwlr_data_control_offer_v1::ZwlrDataControlOfferV1, Vec<String>)>,
     pub selection: Option<OfferHandle>,
     pub primary: Option<OfferHandle>,
-    pub track_primary: bool,
-    pub primary_changed: bool,
     pub last_time: u32,
 }
 
@@ -129,8 +128,6 @@ impl AppState {
             wlr_offers: Vec::new(),
             selection: None,
             primary: None,
-            track_primary: false,
-            primary_changed: false,
             last_time: 0,
         }
     }
@@ -273,6 +270,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for AppState {
                         output,
                         name: None,
                         scale: 1,
+                        transform: wl_output::Transform::Normal,
                         width: 0,
                         height: 0,
                     });
@@ -295,6 +293,7 @@ impl Dispatch<wl_output::WlOutput, usize> for AppState {
         let Some(info) = state.outputs.get_mut(*idx) else { return };
         match event {
             wl_output::Event::Name { name } => info.name = Some(name),
+            wl_output::Event::Geometry { transform: WEnum::Value(t), .. } => info.transform = t,
             wl_output::Event::Scale { factor } => info.scale = factor.max(1),
             wl_output::Event::Mode { flags, width, height, .. } => {
                 if let WEnum::Value(f) = flags
@@ -584,9 +583,6 @@ impl Dispatch<ext_data_control_device_v1::ExtDataControlDeviceV1, ()> for AppSta
                     old.destroy();
                 }
                 state.primary = state.take_ext_offer(id);
-                if state.track_primary && state.primary.is_some() {
-                    state.primary_changed = true;
-                }
             }
             _ => {}
         }
@@ -639,9 +635,6 @@ impl Dispatch<zwlr_data_control_device_v1::ZwlrDataControlDeviceV1, ()> for AppS
                     old.destroy();
                 }
                 state.primary = state.take_wlr_offer(id);
-                if state.track_primary && state.primary.is_some() {
-                    state.primary_changed = true;
-                }
             }
             _ => {}
         }

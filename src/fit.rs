@@ -21,7 +21,7 @@ fn band(frame: &Frame, area: Rect) -> Option<Band> {
     let mut counts = [0i32; 256];
     let row = |y: i32| {
         let from = (y as usize * frame.width as usize + area.x as usize) * 4;
-        frame.bgrx[from..from + area.w as usize * 4].chunks_exact(4).map(luma)
+        frame.bgrx[from..from + area.w as usize * 4].as_chunks::<4>().0.iter().map(|p| luma(p))
     };
     for v in (area.y..area.bottom()).flat_map(row) {
         counts[v as usize] += 1;

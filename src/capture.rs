@@ -1,37 +1,55 @@
+#[cfg(feature = "wayland")]
+pub mod wayland;
+
 use std::fmt;
 
+#[cfg(feature = "x11")]
 use x11rb::connection::Connection;
+#[cfg(feature = "x11")]
 use x11rb::errors::ReplyOrIdError;
-use x11rb::protocol::shm::ConnectionExt as _;
+#[cfg(feature = "x11")]
 use x11rb::protocol::composite::ConnectionExt as _;
+#[cfg(feature = "x11")]
+use x11rb::protocol::shm::ConnectionExt as _;
+#[cfg(feature = "x11")]
 use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat, ImageOrder, Screen};
 
+#[cfg(feature = "x11")]
 use crate::Frame;
+#[cfg(feature = "x11")]
 use crate::shm::Shm;
 
 #[derive(Debug)]
 pub enum CaptureError {
     Unsupported,
+    #[cfg(feature = "x11")]
     X11(ReplyOrIdError),
+    #[cfg(feature = "wayland")]
+    Wayland(String),
 }
 
 impl fmt::Display for CaptureError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::Unsupported => write!(f, "this display format is not supported"),
+            #[cfg(feature = "x11")]
             Self::X11(e) => write!(f, "screen capture failed: {e}"),
+            #[cfg(feature = "wayland")]
+            Self::Wayland(e) => write!(f, "screen capture failed: {e}"),
         }
     }
 }
 
 impl std::error::Error for CaptureError {}
 
+#[cfg(feature = "x11")]
 impl<E: Into<ReplyOrIdError>> From<E> for CaptureError {
     fn from(e: E) -> Self {
         Self::X11(e.into())
     }
 }
 
+#[cfg(feature = "x11")]
 fn grab(
     conn: &impl Connection,
     from: u32,
@@ -50,6 +68,7 @@ fn grab(
     Ok(frame?)
 }
 
+#[cfg(feature = "x11")]
 pub fn capture_window(conn: &impl Connection, window: u32) -> Result<Frame, CaptureError> {
     let picture = conn.generate_id()?;
     conn.composite_name_window_pixmap(window, picture)?.check()?;
@@ -63,6 +82,7 @@ pub fn capture_window(conn: &impl Connection, window: u32) -> Result<Frame, Capt
     frame
 }
 
+#[cfg(feature = "x11")]
 pub fn capture(conn: &impl Connection, screen: &Screen) -> Result<Frame, CaptureError> {
     let setup = conn.setup();
     let four_bytes = setup

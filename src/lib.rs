@@ -14,6 +14,7 @@ pub mod shm;
 pub mod tess;
 pub mod style;
 pub mod text;
+#[cfg(feature = "x11")]
 pub mod windows;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

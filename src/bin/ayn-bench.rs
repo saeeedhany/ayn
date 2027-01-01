@@ -3,13 +3,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use ayn::capture::capture;
+use ayn::config::FontSpec;
 use ayn::matcher::find;
 use ayn::reader::{ReadEvent, ReaderConfig, read_all};
-use ayn::config::FontSpec;
 use ayn::text::TextRenderer;
 use ayn::{Frame, Line, Rect};
-use x11rb::connection::Connection;
 
 const ENGLISH: &str = "commit branch window harbor silver garden python kernel \
     return struct import value search folder yellow market simple letter number \
@@ -71,6 +69,20 @@ fn found(lines: &[Line], placed: &Placed) -> usize {
         .count()
 }
 
+fn capture_live() -> Result<Frame, Box<dyn Error>> {
+    #[cfg(feature = "wayland")]
+    if ayn::overlay::has_wayland_display() {
+        return Ok(ayn::capture::wayland::capture_first()?);
+    }
+    #[cfg(feature = "x11")]
+    if ayn::overlay::has_x11_display() {
+        use x11rb::connection::Connection as _;
+        let (conn, screen) = x11rb::connect(None)?;
+        return Ok(ayn::capture::capture(&conn, &conn.setup().roots[screen])?);
+    }
+    Err("no supported display server found".into())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
@@ -91,9 +103,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         cfg.data_dir = Some(v.into());
     }
     if args.iter().any(|a| a == "--live") {
-        let (conn, screen) = x11rb::connect(None)?;
         let start = Instant::now();
-        let frame = Arc::new(capture(&conn, &conn.setup().roots[screen])?);
+        let frame = Arc::new(capture_live()?);
         println!("capture {} ms", start.elapsed().as_millis());
         if let Some(path) = value("--save-frame") {
             let head = format!("P6 {} {} 255\n", frame.width, frame.height).into_bytes();

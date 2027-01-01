@@ -8,13 +8,21 @@ repository = "https://github.com/saeeedhany/ayn"
 readme = "README.md"
 default-run = "ayn"
 
+[features]
+default = ["x11", "wayland"]
+x11 = ["dep:x11rb", "xkbcommon/x11"]
+wayland = ["dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr"]
+
 [dependencies]
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
 crossbeam-channel = "0.5"
 libc = "0.2"
 regex = { version = "1.13", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
-x11rb = { version = "0.14", features = ["allow-unsafe-code", "composite", "randr", "shm", "xkb", "xtest"] }
-xkbcommon = { version = "0.9", default-features = false, features = ["x11"] }
+wayland-client = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", optional = true, features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", optional = true, features = ["client"] }
+x11rb = { version = "0.14", optional = true, features = ["allow-unsafe-code", "composite", "randr", "shm", "xkb", "xtest"] }
+xkbcommon = { version = "0.9", default-features = false }
 zeroize = "1.9"
 
 [profile.release]

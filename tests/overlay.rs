@@ -1,3 +1,5 @@
+#![cfg(feature = "x11")]
+
 mod common;
 
 use std::fs;
@@ -50,7 +52,7 @@ impl Desk {
         let (conn, root) = (&self.conn, &self.root);
         let id = conn.generate_id().unwrap();
         conn.create_window(
-            COPY_DEPTH_FROM_PARENT as u8,
+            COPY_DEPTH_FROM_PARENT,
             id,
             root.root,
             x,
@@ -113,7 +115,7 @@ impl Desk {
 
     fn command(&self, program: &str) -> Command {
         let mut command = Command::new(program);
-        command.env("DISPLAY", &self.name).stderr(Stdio::null());
+        command.env("DISPLAY", &self.name).env_remove("WAYLAND_DISPLAY").stderr(Stdio::null());
         command
     }
 
@@ -459,6 +461,37 @@ fn killed_process_frees_keyboard() {
 }
 
 #[test]
+fn sigterm_closes_x11_overlay_and_frees_keyboard() {
+    let desk = Desk::new(&words(), "us");
+    let child = desk.launch();
+    assert!(!desk.keyboard_is_free());
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+    assert!(ends(child).success());
+    assert!(desk.keyboard_is_free());
+}
+
+#[test]
+fn sigterm_closes_x11_clipboard_helper() {
+    use std::io::{Read, Write};
+    let desk = Desk::new(&words(), "us");
+    let mut child = desk
+        .command(env!("CARGO_BIN_EXE_ayn"))
+        .arg("--hold-clipboard")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"secret").unwrap();
+    child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+    let atom = desk.atom("CLIPBOARD");
+    let owner = desk.conn.get_selection_owner(atom).unwrap().reply().unwrap().owner;
+    assert_ne!(owner, 0);
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+    assert!(ends(child).success());
+    wait_for(|| (desk.conn.get_selection_owner(atom).unwrap().reply().unwrap().owner == 0).then_some(()));
+}
+
+#[test]
 fn memory_is_private() {
     use std::os::unix::fs::MetadataExt;
     let desk = Desk::new(&words(), "us");
@@ -479,7 +512,7 @@ fn a_screen_locker_takes_over() {
     let child = desk.launch();
     let id = desk.conn.generate_id().unwrap();
     let look = CreateWindowAux::new().override_redirect(1);
-    let (depth, class) = (COPY_DEPTH_FROM_PARENT as u8, WindowClass::INPUT_OUTPUT);
+    let (depth, class) = (COPY_DEPTH_FROM_PARENT, WindowClass::INPUT_OUTPUT);
     let root = &desk.root;
     desk.conn
         .create_window(depth, id, root.root, 0, 0, 1920, 1080, 0, class, root.root_visual, &look)
